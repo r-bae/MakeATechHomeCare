@@ -1,0 +1,19 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+.DS_Store
+supabase/.temp/
+supabase/.branches/
+*.log
+# Local course material and private project research are not application source.
+/*.pdf
+/*.pptx
+/*.mp4
+/*.png
+/graphify-out/
+/output/
+/.agents/
+/skills-lock.json
+prototype/design-notes.txt

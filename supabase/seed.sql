@@ -1,0 +1,2 @@
+-- Intentionally empty. Accounts and administrator assignments are never seeded.
+-- The schema remains functional after a reset; bootstrap the admin explicitly.

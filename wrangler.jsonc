@@ -1,0 +1,9 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "makeatechhomecare-demo",
+  "account_id": "5be86ded0e59323c6f8513f509418e36",
+  "compatibility_date": "2026-10-16",
+  "assets": { "directory": "./dist" },
+  "routes": [{ "pattern": "makeatechhomecare.org", "custom_domain": true }],
+  "observability": { "enabled": true, "traces": { "enabled": true } }
+}

@@ -1,0 +1,40 @@
+export function accessDecision(route, access) {
+  const section = route.split('/')[0];
+  if (!['client', 'caregiver', 'admin'].includes(section)) return 'allow';
+  if (!access) return 'signin';
+  if (section === 'admin') return access.role === 'admin' ? 'allow' : 'forbidden';
+  if (section === 'caregiver') return access.role === 'caregiver' && access.approval === 'approved' ? 'allow' : 'forbidden';
+  return access.role === 'client' ? 'allow' : 'forbidden';
+}
+
+export function validateApplication(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Invalid application.');
+  const text = (name, min, max) => {
+    if (typeof input[name] !== 'string') throw new Error(`Please complete ${name.replaceAll('_', ' ')}.`);
+    const value = input[name].trim();
+    if (value.length < min || value.length > max) throw new Error(`Please check ${name.replaceAll('_', ' ')}.`);
+    return value;
+  };
+  const number = (name, min, max, integer = false) => {
+    if (input[name] === '' || input[name] == null) throw new Error(`Please complete ${name.replaceAll('_', ' ')}.`);
+    const value = Number(input[name]);
+    if (!Number.isFinite(value) || value < min || value > max || (integer && !Number.isInteger(value))) throw new Error(`Please check ${name.replaceAll('_', ' ')}.`);
+    return value;
+  };
+  const email = text('email', 3, 254).toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('Enter a valid email address.');
+  const license_type = text('license_type', 2, 3);
+  if (!['RN', 'LVN'].includes(license_type)) throw new Error('Choose RN or LVN.');
+  const license_expires = text('license_expires', 10, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(license_expires) || !Number.isFinite(Date.parse(license_expires)) || new Date(license_expires).toISOString().slice(0,10) !== license_expires) throw new Error('Enter a valid license expiration date.');
+  return {full_name:text('full_name',2,120),email,city:text('city',2,120),license_type,license_number:text('license_number',2,80),license_expires,experience_years:number('experience_years',0,80,true),hourly_rate:number('hourly_rate',1,1000),travel_radius:number('travel_radius',1,100,true),bio:text('bio',20,4000)};
+}
+
+export function validChallenge(result, expectedHosts) {
+  return result?.success === true && result.action === 'caregiver_application' && expectedHosts.includes(result.hostname);
+}
+
+export function authCallbackState(hash) {
+  const params=new URLSearchParams(hash.replace(/^#/,''));
+  return {expired:params.has('error')||params.has('error_code'),credentialFlow:hash==='#set-password'||['recovery','invite'].includes(params.get('type'))};
+}
