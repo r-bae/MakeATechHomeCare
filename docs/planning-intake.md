@@ -13,9 +13,11 @@ This checklist tracks preparation for the project PRD and individual task plan. 
 - [x] Push existing project history to `main`; configure local `origin` and upstream tracking.
 - [x] Verify repository visibility is private.
 - [x] Send write-access invitations to `leim0tif` and `AustinnC`.
-- [ ] Liam and Austin accept their invitations; verify accepted access afterward.
+- [x] Liam accepted his invitation; write access verified.
+- [ ] Austin accepts his invitation; verify accepted access afterward.
 - [ ] Ryan provides Hrishikesh's GitHub username when available.
-- [ ] Ryan provides Leonel's GitHub username, or completes an email-based invitation through GitHub's signed-in interface.
+- [x] Ryan supplied `LeonelAlejandro06`; account verified and write invitation sent.
+- [ ] Leonel accepts his invitation; verify accepted access afterward.
 - [ ] Invite the remaining confirmed accounts and verify their access.
 - [ ] If connector access is desired, Ryan adds this new private repository to the GitHub connection's allowed repositories, then verifies connector access. The connector returned 404 for this repository; the authenticated CLI works.
 
@@ -24,12 +26,12 @@ GitHub Free supports private repositories with unlimited collaborators ([GitHub 
 | Person | GitHub identity | Current access status |
 | --- | --- | --- |
 | Ryan T. Bae | `r-bae` | Repository owner |
-| Liam Patrick Walsh | `leim0tif` | Write invitation sent; acceptance pending |
+| Liam Patrick Walsh | `leim0tif` | Write access verified |
 | Hrishikesh Kini | Awaiting username from Ryan | Pending identity |
-| Leonel Alejandro Munoz Ruiz | Email supplied privately in chat; username unresolved | Pending identity or signed-in email invitation |
+| Leonel Alejandro Munoz Ruiz | `LeonelAlejandro06` | Write invitation sent; acceptance pending |
 | Austin Chung | `AustinnC` (supplied as `austinnc`) | Write invitation sent; acceptance pending |
 
-Leonel's supplied email returned no public GitHub user-search match. This does not establish whether he has an account. The in-app browser was signed out, so an email invitation was not sent. Contact email is intentionally not duplicated here.
+Leonel's username was supplied by Ryan and verified through GitHub. His write-access invitation is pending acceptance.
 
 ## Inputs needed from Ryan before scope intake
 
