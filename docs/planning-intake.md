@@ -1,10 +1,10 @@
 # Planning intake and decision checklist
 
-Updated: October 26, 2026 (America/Los_Angeles).
+Updated: October 28, 2026 (America/Los_Angeles).
 
 Status and decisions: [Planning intake issue #1](https://github.com/r-bae/MakeATechHomeCare/issues/1), assigned to `r-bae`.
 
-This checklist tracks preparation for the project PRD and individual task plan. **Do not draft the PRD until Ryan directly approves drafting and supplies the scope to use.** Ryan will attach sponsor material to the repository when ready; do not request that material again before organizing the prerequisite inputs below. No implementation assignments have been approved.
+This checklist tracks the project PRD and individual task plan. **Ryan authorized PRD drafting and supplied the sponsor email thread on October 28, 2026.** See the [PRD draft](PRD.md) and [sponsor evidence](context/2026-10-28-sponsor-scope.md). The linked October 22 video still requires review. Proposed product scope and implementation assignments are not yet approved.
 
 ## Repository and access
 
@@ -14,11 +14,13 @@ This checklist tracks preparation for the project PRD and individual task plan. 
 - [x] Verify repository visibility is private.
 - [x] Send write-access invitations to `leim0tif` and `AustinnC`.
 - [x] Liam accepted his invitation; write access verified.
-- [ ] Austin accepts his invitation; verify accepted access afterward.
-- [ ] Ryan provides Hrishikesh's GitHub username when available.
+- [x] Austin accepted his invitation; write access verified October 28.
+- [x] Ryan supplied `hrishikeshkini16`; account verified and write invitation sent October 28.
+- [ ] Hrishikesh accepts his invitation; verify access afterward.
 - [x] Ryan supplied `LeonelAlejandro06`; account verified and write invitation sent.
-- [ ] Leonel accepts his invitation; verify accepted access afterward.
-- [ ] Invite the remaining confirmed accounts and verify their access.
+- [x] Leonel accepted his invitation; write access verified October 28.
+- [x] Send invitations to all four named teammates.
+- [ ] Verify all teammates have accepted; Hrishikesh remains pending.
 - [ ] If connector access is desired, Ryan adds this new private repository to the GitHub connection's allowed repositories, then verifies connector access. The connector returned 404 for this repository; the authenticated CLI works.
 
 GitHub Free supports private repositories with unlimited collaborators ([GitHub plans](https://docs.github.com/en/get-started/learning-about-github/githubs-plans)). No paid upgrade or billing change was made. The account's current subscription tier was not returned by the API; the requested collaboration does not require a paid tier.
@@ -27,15 +29,15 @@ GitHub Free supports private repositories with unlimited collaborators ([GitHub 
 | --- | --- | --- |
 | Ryan T. Bae | `r-bae` | Repository owner |
 | Liam Patrick Walsh | `leim0tif` | Write access verified |
-| Hrishikesh Kini | Awaiting username from Ryan | Pending identity |
-| Leonel Alejandro Munoz Ruiz | `LeonelAlejandro06` | Write invitation sent; acceptance pending |
-| Austin Chung | `AustinnC` (supplied as `austinnc`) | Write invitation sent; acceptance pending |
+| Hrishikesh Kini | `hrishikeshkini16` | Write invitation sent; acceptance pending |
+| Leonel Alejandro Munoz Ruiz | `LeonelAlejandro06` | Write access verified |
+| Austin Chung | `AustinnC` (supplied as `austinnc`) | Write access verified |
 
-Leonel's username was supplied by Ryan and verified through GitHub. His write-access invitation is pending acceptance.
+Access statuses above were checked against GitHub on October 28. Hrishikesh's invitation is sent; acceptance is a separate step.
 
-## Inputs needed from Ryan before scope intake
+## Remaining inputs for scope review and individual assignments
 
-Complete these in order where practical; a field may be marked unknown with an owner and follow-up date. Nothing below requires writing the sponsor's new scope yet.
+Complete these in order where practical; a field may be marked unknown with an owner and follow-up date. These remaining inputs do not block the authorized draft; they inform its review and the implementation plan.
 
 ### 1. Confirm the team and decision process
 
@@ -83,14 +85,17 @@ The README describes accounts and caregiver approval as implemented and booking/
 
 ### 5. Prepare the material handoff
 
-- [ ] Ryan chooses where to attach the updated materials: a private issue attachment, or explicitly added files under `docs/context/`. Record source date, author, and which earlier material each item supersedes.
+- [x] Save a dated sponsor evidence summary under `docs/context/`; raw correspondence remains in the user-supplied attachment.
+- [ ] Add the October 22 video/transcript through a private attachment or `docs/context/` when available; record source date and superseded materials.
 - [ ] For committed files, verify they appear in the Git diff. Existing `.gitignore` rules exclude root-level PDFs, presentations, recordings, screenshots, graph exports, and generated output; copying a file into the project folder does not necessarily upload it.
-- [ ] Record links or paths in the tracking issue when Ryan uploads the materials. Keep older evidence clearly marked as historical.
-- [ ] Ryan supplies the intended scope and directly approves PRD drafting. Until then, status stays **waiting for Ryan's scope and explicit approval**.
+- [x] Record the supplied email thread as a dated, selective [sponsor evidence summary](context/2026-10-28-sponsor-scope.md).
+- [ ] Obtain a playable October 22 sponsor video or transcript and reconcile it with the draft.
+- [x] Ryan supplied sponsor email context and explicitly authorized PRD drafting on October 28.
+- [ ] Ryan and sponsor review the proposed MVP, exclusions, and open decisions in the PRD.
 
-## Work to perform after the approval gate
+## Draft and review workflow
 
-These steps are queued, not authorized for execution yet:
+PRD drafting is authorized and the first draft is prepared. Implementation and individual assignments await review:
 
 1. Read the supplied sponsor update and current class requirements; identify conflicts, changes, and unresolved questions.
 2. Inspect the HTML/JavaScript demo and deployed experience; distinguish working capabilities, simulated flows, missing behavior, and deployment differences.
@@ -101,4 +106,4 @@ These steps are queued, not authorized for execution yet:
 
 ## Maintenance
 
-Use one GitHub tracking issue for checklist status and decisions, linked to this guide. Mark a task complete only when the evidence exists; an invitation sent is not an invitation accepted. Record each unresolved item with its owner and next step. Update the roster and this guide when decisions change. Do not automatically message teammates, request sponsor scope again, or draft the PRD while waiting for Ryan.
+Use one GitHub tracking issue for checklist status and decisions, linked to this guide. Mark a task complete only when the evidence exists; an invitation sent is not an invitation accepted. Record each unresolved item with its owner and next step. Update the roster and this guide when decisions change. Do not automatically message teammates or treat draft requirements as approved implementation scope. Update the PRD after the remaining evidence and decisions arrive.

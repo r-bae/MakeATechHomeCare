@@ -2,7 +2,7 @@
 
 Responsive care-marketplace prototype for UCI SWE 117. The site is hosted at https://makeatechhomecare.org on Cloudflare Workers Static Assets.
 
-Team setup and planning inputs are tracked in the [planning intake guide](docs/planning-intake.md) and [issue #1](https://github.com/r-bae/MakeATechHomeCare/issues/1). PRD drafting awaits Ryan's scope and direct approval.
+Team setup and planning inputs are tracked in the [planning intake guide](docs/planning-intake.md) and [issue #1](https://github.com/r-bae/MakeATechHomeCare/issues/1). The [PRD draft](docs/PRD.md) uses the sponsor context supplied October 28 and proposes a caregiver/organization operations focus. Its detailed requirements await review; the current marketplace demo is an earlier concept.
 
 ## Implemented
 
