@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
-import { accessDecision, validateApplication, authCallbackState } from './rules.js';
+import { accessDecision, validateApplication, authCallbackState, clientTab } from './rules.js';
+import { createPreviewClient } from './preview.js';
 
 const url=import.meta.env.VITE_SUPABASE_URL;
 const key=import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
@@ -9,9 +10,11 @@ const field=(name,label,type='text',value='',extra='')=>`<div class="field"><lab
 const submit=label=>`<button class="btn" type="submit">${label}</button>`;
 const note=text=>`<p class="small muted">${text}</p>`;
 
-export function createAccountApp({pageShell,onUpdate}) {
+export function createAccountApp({pageShell,onUpdate,clientDemo}) {
   const callback=authCallbackState(location.hash);
-  const client=url&&key?createClient(url,key):null;
+  // Dev-server-only fixtures for screenshots; Vite removes this branch from production builds.
+  const previewClient=import.meta.env.DEV?createPreviewClient(new URLSearchParams(location.search).get('preview')):null;
+  const client=previewClient||(url&&key?createClient(url,key):null);
   let session=null,access=null,message='',error='',initializing=true;
   let credentialFlow=callback.credentialFlow&&!callback.expired;
   const target=()=>access?.role==='admin'?'admin':access?.role==='caregiver'&&access.approval==='approved'?'caregiver':'client';
@@ -41,7 +44,7 @@ export function createAccountApp({pageShell,onUpdate}) {
     else if(credentialFlow&&session)navigate('set-password');
   })();
 
-  const notices=()=>`${error?`<div class="alert" role="alert">${escape(error)}</div>`:''}${message?`<div class="review-box" role="status">${escape(message)}</div>`:''}`;
+  const notices=()=>`${previewClient?'<p class="small muted" role="note">Local preview · fictional sample data · not connected to Supabase</p>':''}${error?`<div class="alert" role="alert">${escape(error)}</div>`:''}${message?`<div class="review-box" role="status">${escape(message)}</div>`:''}`;
   const panel=(title,description,body)=>pageShell(`<section class="content"><div class="container center-panel"><div class="panel"><div class="eyebrow">Make A Tech account</div><h1 style="font-size:36px">${title}</h1><p>${description}</p>${notices()}${body}</div></div></section>`);
   const signIn=()=>panel('Welcome back.','Sign in with your email and password. Your account determines which workspace you can access.',`<form class="stack" data-account-form="signin">${field('email','Email','email','','required autocomplete="email" maxlength="254"')}${field('password','Password','password','','required autocomplete="current-password"')}${submit('Sign in')}<a href="#recover">Forgot your password?</a><a href="#register">Create a client account</a><a href="#apply/1">Apply as a caregiver</a></form>`);
   const register=()=>panel('Start your care account.','Create your client account, then confirm your email.',`<form class="stack" data-account-form="register">${field('full_name','Full name','text','','required autocomplete="name" minlength="2" maxlength="120"')}${field('email','Email','email','','required autocomplete="email" maxlength="254"')}${field('password','Password (at least 12 characters)','password','','required autocomplete="new-password" minlength="12"')}${submit('Create client account')}${note('Caregivers use the application process. Administrator access cannot be selected during signup.')}<a href="#signin">Already have an account? Sign in</a></form>`);
@@ -64,15 +67,19 @@ export function createAccountApp({pageShell,onUpdate}) {
     <label class="choice"><input name="consent" type="checkbox" required><span>I understand that an administrator must approve my application before I can access a caregiver workspace.</span></label>
     <div id="application-verification"></div>${submit('Submit application')}</form></div><aside class="panel"><h2>A considered review.</h2><ol><li>Submit your application.</li><li>An administrator checks the information.</li><li>If approved, receive an invitation.</li><li>Set a password and sign in.</li></ol>${note('Clinical services and verification policies are still being finalized for this student project. No care is arranged through this application.')}</aside></div></section>`);
   }
-  function workspace(role,body) {
-    const links=role==='admin'?[['admin','Applications']]:role==='caregiver'?[['caregiver','My workspace']]:[['client','My account'],['client/bookings','Bookings']];
-    return pageShell(`<section class="content"><div class="container"><div class="row" style="justify-content:space-between;margin-bottom:24px"><nav class="row" aria-label="Account navigation">${links.map(([route,label])=>`<a class="btn secondary small" href="#${route}">${label}</a>`).join('')}</nav><button class="btn secondary small" data-account-action="signout">Sign out</button></div>${notices()}${body}</div></section>`);
+  function workspace(role,body,active='') {
+    const links=role==='admin'?[['admin','Applications']]:role==='caregiver'?[['caregiver','My workspace']]:[['client','My care'],['client/bookings','Bookings'],['client/context','Care context'],['client/messages','Messages'],['client/profile','Profile']];
+    return pageShell(`<section class="content"><div class="container"><div class="row" style="justify-content:space-between;margin-bottom:24px"><nav class="row" aria-label="Account navigation">${links.map(([route,label])=>`<a class="btn ${route===active?'':'secondary '}small" href="#${route}"${route===active?' aria-current="page"':''}>${label}</a>`).join('')}</nav><button class="btn secondary small" data-account-action="signout">Sign out</button></div>${notices()}${body}</div></section>`);
   }
   function profileForm() {
     return `<form class="stack" data-account-form="profile">${field('full_name','Full name','text',access.full_name,'required minlength="2" maxlength="120"')}${field('city','City','text',access.city,'maxlength="120"')}${submit('Save profile')}</form>`;
   }
   async function clientPage(route) {
-    return workspace('client',`<div class="portal-title"><div><div class="eyebrow">Client account</div><h1>Hello, ${escape(access.full_name||'there')}.</h1><p>Your account is connected and your profile is saved securely.</p></div></div><div class="dashboard-grid"><div class="panel"><h2>${route==='client'?'Your profile':'Your bookings'}</h2>${route==='client'?profileForm():`<p>You have no bookings.</p>${note('Booking transactions are not enabled in this increment. The public care search still demonstrates the proposed experience.')}`}</div><aside class="panel"><h2>What’s available</h2><p>You can sign in, update your profile, and manage your password.</p><p>Bookings, payments, messaging, and medical records are not connected yet.</p><a href="#recover">Request a password reset</a><p><a href="#search">Explore the care-search demo</a></p></aside></div>`);
+    const tab=clientTab(route);
+    if(tab==='client/profile')return workspace('client',`<div class="portal-title"><div><div class="eyebrow">Client account</div><h1>Your profile.</h1><p>Your account is connected and your profile is saved securely.</p></div></div><div class="dashboard-grid"><div class="panel"><h2>Profile details</h2>${profileForm()}</div><aside class="panel"><h2>What’s available</h2><p>You can sign in, update your profile, and manage your password.</p><p>Bookings, payments, messaging, and medical records are not connected yet.</p><a href="#recover">Request a password reset</a></aside></div>`,tab);
+    const banner=`<div class="review-box" role="note"><strong>Sample data.</strong> My Care shows a fictional example of upcoming visits, care context, and messages. Nothing here is stored or sent, and no care is arranged. Do not enter patient information. Your real account details are under <a href="#client/profile">Profile</a>.</div>`;
+    const body=clientDemo?clientDemo(tab,access.full_name||'there'):'<p>My Care is unavailable in this build.</p>';
+    return workspace('client',banner+body,tab);
   }
   async function caregiverPage() {
     const {data:record,error:failure}=await client.from('caregiver_workspaces').select('city,hourly_rate,availability').eq('user_id',session.user.id).single();

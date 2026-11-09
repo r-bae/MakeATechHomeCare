@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { accessDecision, validateApplication, authCallbackState, validChallenge } from '../prototype/account/rules.js';
+import { accessDecision, validateApplication, authCallbackState, validChallenge, clientTab } from '../prototype/account/rules.js';
 
 test('protected routes require an authenticated profile', () => {
   assert.equal(accessDecision('caregiver', null), 'signin');
@@ -41,4 +41,11 @@ test('expired invitation fragments expose recovery rather than silently going ho
 test('public applications require the expected challenge action and production hostname',()=>{
   assert.equal(validChallenge({success:true,action:'caregiver_application',hostname:'makeatechhomecare.org'},['makeatechhomecare.org']),true);
   for(const change of [{success:false},{action:'login'},{hostname:'localhost'}])assert.equal(validChallenge({success:true,action:'caregiver_application',hostname:'makeatechhomecare.org',...change},['makeatechhomecare.org']),false);
+});
+test('My Care routes resolve to known client tabs', () => {
+  assert.equal(clientTab('client'), 'client');
+  assert.equal(clientTab('client/context'), 'client/context');
+  assert.equal(clientTab('client/profile'), 'client/profile');
+  assert.equal(clientTab('client/unknown'), 'client');
+  assert.equal(clientTab('client/<script>'), 'client');
 });
