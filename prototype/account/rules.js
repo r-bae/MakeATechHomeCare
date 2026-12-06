@@ -1,10 +1,20 @@
 export function accessDecision(route, access) {
   const section = route.split('/')[0];
-  if (!['client', 'caregiver', 'admin'].includes(section)) return 'allow';
+  if (!['client', 'caregiver', 'admin', 'rounds'].includes(section)) return 'allow';
   if (!access) return 'signin';
   if (section === 'admin') return access.role === 'admin' ? 'allow' : 'forbidden';
   if (section === 'caregiver') return access.role === 'caregiver' && access.approval === 'approved' ? 'allow' : 'forbidden';
-  return access.role === 'client' ? 'allow' : 'forbidden';
+  // Care team membership is enforced by row-level security; administrators set
+  // teams up from the admin workspace and are never team members themselves.
+  if (section === 'rounds') return access.role === 'admin' ? 'forbidden' : 'allow';
+  return access.role === 'admin' ? 'forbidden' : 'allow';
+}
+
+/** Where an account lands after sign-in. */
+export function homeFor(access, onTeam) {
+  if (access?.role === 'admin') return 'admin';
+  if (onTeam || (access?.role === 'caregiver' && access.approval === 'approved')) return 'rounds';
+  return 'client';
 }
 
 export function validateApplication(input) {
@@ -37,9 +47,4 @@ export function validChallenge(result, expectedHosts) {
 export function authCallbackState(hash) {
   const params=new URLSearchParams(hash.replace(/^#/,''));
   return {expired:params.has('error')||params.has('error_code'),credentialFlow:hash==='#set-password'||['recovery','invite'].includes(params.get('type'))};
-}
-
-export const CLIENT_TABS = ['client', 'client/bookings', 'client/visit', 'client/context', 'client/messages', 'client/profile'];
-export function clientTab(route) {
-  return CLIENT_TABS.includes(route) ? route : 'client';
 }

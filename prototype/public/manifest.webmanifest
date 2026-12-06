@@ -1,0 +1,13 @@
+{
+  "name": "Make A Tech Care Rounds",
+  "short_name": "Care Rounds",
+  "description": "Prioritized rounds, recurring care tasks, reminders, team chat and emergency alerts for home care teams.",
+  "start_url": "/#rounds",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f5f8fb",
+  "theme_color": "#102744",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
