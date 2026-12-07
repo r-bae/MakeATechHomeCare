@@ -45,7 +45,9 @@ test('public applications require the expected challenge action and production h
 test('Care Rounds requires sign-in and is closed to administrators', () => {
   assert.equal(accessDecision('rounds', null), 'signin');
   assert.equal(accessDecision('rounds/stop/x', {role:'client'}), 'allow');
-  assert.equal(accessDecision('rounds/stop/x', {role:'client',approval:'suspended'}), 'forbidden');
+  for (const approval of ['rejected', 'needs_changes', 'suspended']) {
+    assert.equal(accessDecision('rounds/stop/x', {role:'client',approval}), 'forbidden');
+  }
   assert.equal(accessDecision('rounds', {role:'caregiver',approval:'approved'}), 'allow');
   assert.equal(accessDecision('rounds', {role:'admin'}), 'forbidden');
   assert.equal(accessDecision('client', {role:'admin'}), 'forbidden');

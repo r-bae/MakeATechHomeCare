@@ -260,11 +260,13 @@ for each row execute function private.reject_audit_change();
 -- ---------------------------------------------------------------------------
 -- Access helpers
 -- ---------------------------------------------------------------------------
-create function private.rounds_access_allowed(person uuid) returns boolean
+create function private.rounds_access_allowed(person uuid, invitee_email text default null) returns boolean
 language sql stable security definer set search_path = '' as $$
-  select person is not null and not exists (
+  select (person is not null or invitee_email is not null) and not exists (
     select 1 from public.caregiver_applications a
-    where a.user_id = person and a.status <> 'approved' and (
+    where (a.user_id = person or a.email = coalesce(invitee_email,
+      (select lower(u.email) from auth.users u where u.id = person)))
+    and a.status <> 'approved' and (
       a.status in ('suspended','rejected','needs_changes')
       or exists (select 1 from public.caregiver_workspaces w where w.user_id = person)
     )
@@ -495,17 +497,21 @@ declare app public.caregiver_applications;
 begin
   insert into public.profiles(id,full_name) values(new.id,left(coalesce(new.raw_user_meta_data->>'full_name',''),120));
   insert into private.account_roles(user_id,role) values(new.id,'client');
-  select * into app from public.caregiver_applications where email=lower(new.email) and status='approved' for update;
+  select * into app from public.caregiver_applications where email=lower(new.email) for update;
   if found then
     update public.caregiver_applications set user_id=new.id where id=app.id;
-    update private.account_roles set role='caregiver' where user_id=new.id;
-    update public.profiles set full_name=app.full_name,city=app.city where id=new.id;
-    insert into public.caregiver_workspaces(user_id,city,hourly_rate) values(new.id,app.city,app.hourly_rate);
+    if app.status='approved' then
+      update private.account_roles set role='caregiver' where user_id=new.id;
+      update public.profiles set full_name=app.full_name,city=app.city where id=new.id;
+      insert into public.caregiver_workspaces(user_id,city,hourly_rate) values(new.id,app.city,app.hourly_rate);
+    end if;
   end if;
   insert into public.team_members(team_id, user_id, team_role, display_name)
     select i.team_id, new.id, i.team_role,
-      left(coalesce(nullif(app.full_name, ''), nullif(new.raw_user_meta_data->>'full_name', ''), split_part(new.email, '@', 1)), 120)
+      left(coalesce(case when app.status='approved' then nullif(app.full_name, '') end,
+        nullif(new.raw_user_meta_data->>'full_name', ''), split_part(new.email, '@', 1)), 120)
     from public.team_invites i where i.email = lower(new.email)
+      and private.rounds_access_allowed(new.id, lower(new.email))
   on conflict do nothing;
   delete from public.team_invites where email = lower(new.email);
   return new;
@@ -547,6 +553,9 @@ begin
     raise exception 'Solo teams have one caregiver; choose Shared or Led.' using errcode = '22023';
   end if;
   select id into person from auth.users where lower(email) = normalized;
+  if not private.rounds_access_allowed(person, normalized) then
+    raise exception 'That address cannot join this team' using errcode = '22023';
+  end if;
   if person is not null and exists (select 1 from private.account_roles r where r.user_id = person and r.role = 'admin') then
     raise exception 'An administrator account cannot join a care team' using errcode = '22023';
   end if;
@@ -654,7 +663,7 @@ $$;
 -- Used by the invitation Edge Function before it emails a new caregiver.
 create function public.can_send_team_invite(team uuid, email text) returns boolean
 language sql stable security definer set search_path = '' as $$
-  select private.can_manage(team) and exists (
+  select private.can_manage(team) and private.rounds_access_allowed(null, lower(trim(email))) and exists (
     select 1 from public.team_invites i where i.team_id = team and i.email = lower(trim(can_send_team_invite.email)));
 $$;
 
@@ -1031,7 +1040,9 @@ declare occ uuid; total integer := 0;
 begin
   for occ in
     select o.id from public.task_occurrences o
-    where o.patient_id = patient and (o.due_start at time zone 'America/Los_Angeles')::date = day
+    where o.patient_id = patient
+      and o.due_start < ((day + 1)::timestamp at time zone 'America/Los_Angeles')
+      and o.due_end > (day::timestamp at time zone 'America/Los_Angeles')
       and o.status in ('scheduled','due','claimed','overdue')
   loop
     perform public.assign_task(occ, assignee);
@@ -1148,7 +1159,10 @@ begin
   suggestion := private.suggest_responder(alert);
   update public.emergency_alerts set suggested_responder = suggestion where id = alert.id;
   select work_mode into mode from public.care_teams where id = team;
-  select exists (select 1 from public.team_members where team_id = team and team_role = 'lead' and on_shift) into lead_on_shift;
+  select exists (
+    select 1 from public.team_members m
+    where m.team_id = team and m.team_role = 'lead' and m.on_shift and private.rounds_access_allowed(m.user_id)
+  ) into lead_on_shift;
   if suggestion is null then
     perform private.escalate_alert(alert.id);
   elsif mode = 'led' and lead_on_shift then
@@ -1256,7 +1270,8 @@ declare alert public.emergency_alerts; person uuid;
 begin
   select * into alert from public.emergency_alerts where id = alert_id for update;
   if not found then raise exception 'Alert not found' using errcode = 'P0002'; end if;
-  if alert.raised_by is distinct from auth.uid() and not private.can_manage(alert.team_id) then
+  if not private.can_manage(alert.team_id) and (alert.raised_by is distinct from auth.uid()
+    or not (private.is_member(alert.team_id) or private.follows(alert.patient_id))) then
     raise exception 'Only the person who raised the alert, or the lead, can cancel it' using errcode = '42501';
   end if;
   if not private.alert_transition_allowed(alert.status, 'cancelled') then

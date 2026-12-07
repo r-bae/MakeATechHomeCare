@@ -233,6 +233,9 @@ select pg_temp.assert_true((select count(*)=0 from public.caregiver_locations wh
 reset role;
 insert into public.caregiver_applications(id,email,full_name,city,license_type,license_number,license_expires,experience_years,hourly_rate,travel_radius,bio)
 values ('f0000000-0000-4000-8000-000000000001','lead@example.invalid','Lee Lead','Irvine','RN','TEST-123','2099-01-01',5,65,20,'Fictional caregiver application.');
+insert into ids values ('lead_alert',gen_random_uuid());
+insert into public.emergency_alerts(id,team_id,patient_id,raised_by,kind,client_op_id)
+values ((select id from ids where name='lead_alert'),(select id from ids where name='led'),(select id from ids where name='patient'),'a0000000-0000-4000-8000-000000000002','fall',gen_random_uuid());
 set local role authenticated;
 select pg_temp.as_user('a0000000-0000-4000-8000-000000000001');
 select public.review_application('f0000000-0000-4000-8000-000000000001','approved','Approved for test');
@@ -248,10 +251,41 @@ do $$ begin
   perform public.update_location(33.0,-117.0);
   raise exception 'Suspended caregiver unexpectedly sent a location';
 exception when insufficient_privilege then null; end $$;
+do $$ begin
+  perform public.cancel_alert((select id from ids where name='lead_alert'),'Unavailable for this drill');
+  raise exception 'Suspended caregiver unexpectedly cancelled a team alert';
+exception when insufficient_privilege then null; end $$;
+select pg_temp.as_user('a0000000-0000-4000-8000-000000000006');
+insert into ids select 'family_live_alert', (public.raise_alert(gen_random_uuid(),(select id from ids where name='patient'),'fall','Fictional drill')->>'alert_id')::uuid;
+select pg_temp.assert_true((select status='assigned' and lead_deadline is null from public.emergency_alerts where id=(select id from ids where name='family_live_alert')), 'dispatch skips suspended on-shift lead');
 select pg_temp.as_user('a0000000-0000-4000-8000-000000000001');
 select public.review_application('f0000000-0000-4000-8000-000000000001','approved','Reapproved for test');
 select pg_temp.as_user('a0000000-0000-4000-8000-000000000002');
 select pg_temp.assert_true((select count(*)=1 from public.get_my_teams()), 'reapproval restores existing team access');
+
+-- A team invite cannot bypass a recorded denial, including one before signup.
+select pg_temp.assert_true(public.invite_team_member((select id from ids where name='led'),'denied@example.invalid')='invited', 'team invite initially pending');
+reset role;
+insert into public.caregiver_applications(email,full_name,city,license_type,license_number,license_expires,experience_years,hourly_rate,travel_radius,bio,status)
+values ('denied@example.invalid','Denied Example','Irvine','RN','TEST-456','2099-01-01',5,65,20,'Fictional caregiver application.','rejected');
+set local role authenticated;
+select pg_temp.assert_true(not public.can_send_team_invite((select id from ids where name='led'),'denied@example.invalid'), 'team cannot send invite after decision');
+reset role;
+insert into auth.users(id,email) values ('a0000000-0000-4000-8000-000000000009','denied@example.invalid');
+set local role authenticated;
+select pg_temp.as_user('a0000000-0000-4000-8000-000000000009');
+select pg_temp.assert_true((select approval='rejected' from public.get_my_access()), 'signup retains the prior review decision');
+select pg_temp.assert_true((select count(*)=0 from public.get_my_teams()), 'denied signup cannot join from existing invitation');
+
+-- Whole-day assignment includes an open visit continuing across midnight.
+reset role;
+insert into ids values ('overnight',gen_random_uuid());
+insert into public.task_occurrences(id,task_id,team_id,patient_id,due_start,due_end,status)
+values ((select id from ids where name='overnight'),(select id from ids where name='task'),(select id from ids where name='led'),(select id from ids where name='patient'),'2030-01-01 23:30-08','2030-01-02 01:30-08','scheduled');
+set local role authenticated;
+select pg_temp.as_user('a0000000-0000-4000-8000-000000000002');
+select public.assign_patient_day((select id from ids where name='patient'),'2030-01-02','a0000000-0000-4000-8000-000000000004');
+select pg_temp.assert_true((select assigned_to='a0000000-0000-4000-8000-000000000004' from public.task_occurrences where id=(select id from ids where name='overnight')), 'whole-day assignment includes overnight window');
 
 reset role;
 select 'All Care Rounds assertions passed; fixture changes rolled back.' as result;
