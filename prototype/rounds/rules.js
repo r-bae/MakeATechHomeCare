@@ -156,6 +156,9 @@ export function effectiveStatus(occ, now) {
   if (occ.status === 'scheduled' && t >= +new Date(occ.due_start)) return 'due';
   return occ.status;
 }
+export function occurrenceOverlaps(occ, start, end) {
+  return Date.parse(occ.due_start) < Date.parse(end) && Date.parse(occ.due_end) > Date.parse(start);
+}
 /** U-10: completed tasks and being on scene reset the clock; skips do not. */
 export function checkInState(patient, now) {
   const base = patient.last_seen_at || patient.created_at;

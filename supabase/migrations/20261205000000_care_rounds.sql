@@ -260,14 +260,26 @@ for each row execute function private.reject_audit_change();
 -- ---------------------------------------------------------------------------
 -- Access helpers
 -- ---------------------------------------------------------------------------
+create function private.rounds_access_allowed(person uuid) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select person is not null and not exists (
+    select 1 from public.caregiver_applications a
+    where a.user_id = person and a.status <> 'approved' and (
+      a.status in ('suspended','rejected','needs_changes')
+      or exists (select 1 from public.caregiver_workspaces w where w.user_id = person)
+    )
+  );
+$$;
+
 create function private.my_team_ids() returns setof uuid
 language sql stable security definer set search_path = '' as $$
-  select m.team_id from public.team_members m where m.user_id = auth.uid();
+  select m.team_id from public.team_members m
+  where m.user_id = auth.uid() and private.rounds_access_allowed(auth.uid());
 $$;
 
 create function private.is_member(team uuid) returns boolean
 language sql stable security definer set search_path = '' as $$
-  select exists (select 1 from public.team_members m where m.team_id = team and m.user_id = auth.uid());
+  select exists (select 1 from private.my_team_ids() as allowed(id) where allowed.id = team);
 $$;
 
 -- An administrator, the team's lead, or the one caregiver of a Solo team.
@@ -276,7 +288,7 @@ language sql stable security definer set search_path = '' as $$
   select private.current_app_role() = 'admin'
     or exists (
       select 1 from public.team_members m join public.care_teams t on t.id = m.team_id
-      where m.team_id = team and m.user_id = auth.uid()
+      where m.team_id = team and m.user_id = auth.uid() and private.rounds_access_allowed(auth.uid())
         and (m.team_role = 'lead' or t.work_mode = 'solo')
     );
 $$;
@@ -291,6 +303,7 @@ language sql stable security definer set search_path = '' as $$
   select exists (
     select 1 from public.team_members a join public.team_members b on a.team_id = b.team_id
     where a.user_id = auth.uid() and b.user_id = other
+      and private.rounds_access_allowed(auth.uid()) and private.rounds_access_allowed(other)
   );
 $$;
 
@@ -397,12 +410,14 @@ $$;
 
 create function private.team_leads(team uuid) returns setof uuid
 language sql stable security definer set search_path = '' as $$
-  select m.user_id from public.team_members m where m.team_id = team and m.team_role = 'lead';
+  select m.user_id from public.team_members m
+  where m.team_id = team and m.team_role = 'lead' and private.rounds_access_allowed(m.user_id);
 $$;
 
 create function private.on_shift_members(team uuid) returns setof uuid
 language sql stable security definer set search_path = '' as $$
-  select m.user_id from public.team_members m where m.team_id = team and m.on_shift;
+  select m.user_id from public.team_members m
+  where m.team_id = team and m.on_shift and private.rounds_access_allowed(m.user_id);
 $$;
 
 -- ---------------------------------------------------------------------------
@@ -448,9 +463,11 @@ create policy messages_read on public.messages for select to authenticated
 using (team_id in (select private.my_team_ids())
   and (recipient_id is null or recipient_id = (select auth.uid()) or sender_id = (select auth.uid())));
 create policy alerts_read on public.emergency_alerts for select to authenticated
-using (team_id in (select private.my_team_ids()) or raised_by = (select auth.uid()) or (select private.follows(patient_id)));
+using (team_id in (select private.my_team_ids()) or (select private.follows(patient_id))
+  or (raised_by = (select auth.uid()) and (select private.rounds_access_allowed(auth.uid()))));
 create policy reminders_read on public.reminders for select to authenticated
-using (user_id = (select auth.uid()));
+using (user_id = (select auth.uid()) and ((select private.rounds_access_allowed(auth.uid()))
+  or (alert_id is not null and (select private.follows(patient_id)))));
 create policy audit_read on public.audit_log for select to authenticated
 using ((select private.current_app_role()) = 'admin' or (team_id is not null and (select private.can_manage(team_id))));
 
@@ -502,7 +519,7 @@ create function public.get_my_teams() returns table(team_id uuid, name text, wor
 language sql stable security definer set search_path = '' as $$
   select t.id, t.name, t.work_mode, m.team_role, m.on_shift, private.can_manage(t.id)
   from public.team_members m join public.care_teams t on t.id = m.team_id
-  where m.user_id = auth.uid() order by t.name;
+  where m.user_id = auth.uid() and private.rounds_access_allowed(auth.uid()) order by t.name;
 $$;
 
 create function public.get_followed_patients() returns table(patient_id uuid, display_name text, team_id uuid, team_name text)
@@ -661,7 +678,8 @@ $$;
 create function public.update_location(lat double precision, lng double precision) returns void
 language plpgsql security definer set search_path = '' as $$
 begin
-  if auth.uid() is null or not exists (select 1 from public.team_members where user_id = auth.uid() and on_shift) then
+  if not private.rounds_access_allowed(auth.uid())
+    or not exists (select 1 from public.team_members where user_id = auth.uid() and on_shift) then
     raise exception 'Location is shared only while on shift' using errcode = '42501';
   end if;
   insert into public.caregiver_locations(user_id, lat, lng, updated_at) values (auth.uid(), lat, lng, now())
@@ -779,7 +797,10 @@ begin
       case when c.work_mode = 'solo' and solo.user_id is not null then 'claimed' else 'scheduled' end,
       case when c.work_mode = 'solo' then solo.user_id end
     from candidates c
-    left join lateral (select m.user_id from public.team_members m where m.team_id = c.team_id limit 1) solo on true
+    left join lateral (
+      select m.user_id from public.team_members m
+      where m.team_id = c.team_id and private.rounds_access_allowed(m.user_id) limit 1
+    ) solo on true
     where c.due_start + make_interval(mins => c.window_minutes) > now()
     on conflict (task_id, due_start) do nothing
     returning 1
@@ -986,8 +1007,9 @@ begin
   if not private.can_manage(occ.team_id) then
     raise exception 'Only the team lead can assign tasks' using errcode = '42501';
   end if;
-  if not exists (select 1 from public.team_members where team_id = occ.team_id and user_id = assignee) then
-    raise exception 'That person is not on this team' using errcode = '22023';
+  if not private.rounds_access_allowed(assignee)
+    or not exists (select 1 from public.team_members where team_id = occ.team_id and user_id = assignee) then
+    raise exception 'That person is not available on this team' using errcode = '22023';
   end if;
   if occ.status in ('done','skipped','missed') then return private.conflict(occ); end if;
   if occ.status in ('scheduled','due') then perform private.set_occurrence_status(occ.id, 'claimed'); end if;
@@ -1055,6 +1077,7 @@ language sql stable security definer set search_path = '' as $$
   join public.patients p on p.id = alert.patient_id
   left join public.caregiver_locations l on l.user_id = m.user_id
   where m.team_id = alert.team_id and m.on_shift
+    and private.rounds_access_allowed(m.user_id)
     and not (m.user_id = any (alert.tried_responders))
     and not exists (
       select 1 from public.emergency_alerts other
@@ -1070,8 +1093,8 @@ create function private.assign_alert_to(alert_id uuid, responder uuid, at_time t
 language plpgsql security definer set search_path = '' as $$
 declare alert public.emergency_alerts; person uuid; patient_name text;
 begin
-  select * into alert from public.emergency_alerts where id = alert_id;
-  if not private.alert_transition_allowed(alert.status, 'assigned') then
+  select * into alert from public.emergency_alerts where id = alert_id for update;
+  if not found or not private.alert_transition_allowed(alert.status, 'assigned') then
     raise exception 'This alert can no longer be assigned' using errcode = '22023';
   end if;
   update public.emergency_alerts set status = 'assigned', responder_id = responder,
@@ -1093,8 +1116,10 @@ create function private.escalate_alert(alert_id uuid) returns void
 language plpgsql security definer set search_path = '' as $$
 declare alert public.emergency_alerts; person uuid; patient_name text;
 begin
-  select * into alert from public.emergency_alerts where id = alert_id;
-  update public.emergency_alerts set status = 'escalated', responder_id = null, responder_name = '', ack_deadline = null where id = alert_id;
+  update public.emergency_alerts set status = 'escalated', responder_id = null, responder_name = '',
+    ack_deadline = null, lead_deadline = null
+  where id = alert_id and status in ('raised','assigned') returning * into alert;
+  if not found then return; end if;
   select display_name into patient_name from public.patients where id = alert.patient_id;
   for person in select distinct x from (
       select private.team_leads(alert.team_id) as x union select private.on_shift_members(alert.team_id)
@@ -1146,8 +1171,9 @@ begin
   select * into alert from public.emergency_alerts where id = alert_id for update;
   if not found then raise exception 'Alert not found' using errcode = 'P0002'; end if;
   perform private.require_manager(alert.team_id);
-  if not exists (select 1 from public.team_members where team_id = alert.team_id and user_id = responder) then
-    raise exception 'That person is not on this team' using errcode = '22023';
+  if not private.rounds_access_allowed(responder)
+    or not exists (select 1 from public.team_members where team_id = alert.team_id and user_id = responder) then
+    raise exception 'That person is not available on this team' using errcode = '22023';
   end if;
   perform private.assign_alert_to(alert_id, responder);
   update public.emergency_alerts set lead_deadline = null where id = alert_id;
@@ -1190,6 +1216,7 @@ declare alert public.emergency_alerts;
 begin
   select * into alert from public.emergency_alerts where id = alert_id for update;
   if not found then raise exception 'Alert not found' using errcode = 'P0002'; end if;
+  perform private.require_member(alert.team_id);
   if alert.responder_id is distinct from auth.uid() or not private.alert_transition_allowed(alert.status, 'on_scene') then
     raise exception 'Only the responder can mark On scene' using errcode = '42501';
   end if;
@@ -1209,7 +1236,7 @@ begin
   if outcome_note is null or length(trim(outcome_note)) < 2 then
     raise exception 'An outcome note is required' using errcode = '22023';
   end if;
-  if not ((alert.status = 'on_scene' and alert.responder_id = auth.uid())
+  if not ((alert.status = 'on_scene' and alert.responder_id = auth.uid() and private.is_member(alert.team_id))
        or (alert.status = 'escalated' and private.can_manage(alert.team_id))) then
     raise exception 'Only the responder on scene, or the lead of an escalated alert, can resolve it' using errcode = '42501';
   end if;
@@ -1344,7 +1371,9 @@ begin
   end loop;
 
   -- Led alerts with no lead choice in 2 minutes: assign the suggestion.
-  for alert in select * from public.emergency_alerts where status = 'raised' and lead_deadline <= at_time loop
+  for alert in
+    select * from public.emergency_alerts where status = 'raised' and lead_deadline <= at_time for update skip locked
+  loop
     suggestion := private.suggest_responder(alert);
     if suggestion is null then perform private.escalate_alert(alert.id);
     else perform private.assign_alert_to(alert.id, suggestion, at_time);
@@ -1352,7 +1381,9 @@ begin
   end loop;
 
   -- No acknowledgement in 2 minutes: next-best responder, lead notified again; none left: Escalated.
-  for alert in select * from public.emergency_alerts where status = 'assigned' and ack_deadline <= at_time loop
+  for alert in
+    select * from public.emergency_alerts where status = 'assigned' and ack_deadline <= at_time for update skip locked
+  loop
     suggestion := private.suggest_responder(alert);
     if suggestion is null then
       perform private.escalate_alert(alert.id);
@@ -1383,7 +1414,7 @@ begin
     select p.oid::regprocedure as signature, n.nspname as schema
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where (n.nspname = 'private' and p.proname in (
-        'my_team_ids','is_member','can_manage','follows','shares_team','require_member','require_manager','audit',
+        'rounds_access_allowed','my_team_ids','is_member','can_manage','follows','shares_team','require_member','require_manager','audit',
         'display_name','first_name','op_result','op_save','drive_minutes','occurrence_transition_allowed',
         'set_occurrence_status','alert_transition_allowed','notify','team_leads','on_shift_members','add_or_invite',
         'generate_occurrences','load_occurrence','conflict','may_take','take','suggest_responder','assign_alert_to',
@@ -1398,7 +1429,7 @@ begin
     execute format('revoke all on function %s from public, anon', fn.signature);
     if fn.schema = 'public' or fn.signature::text like 'private.my_team_ids%' or fn.signature::text like 'private.is_member%'
        or fn.signature::text like 'private.can_manage%' or fn.signature::text like 'private.follows%'
-       or fn.signature::text like 'private.shares_team%' then
+       or fn.signature::text like 'private.shares_team%' or fn.signature::text like 'private.rounds_access_allowed%' then
       execute format('grant execute on function %s to authenticated', fn.signature);
     end if;
   end loop;

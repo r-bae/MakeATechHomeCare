@@ -25,7 +25,8 @@ export function createRoundsApp({ client, getSession, getAccess, onUpdate, profi
   let userId = null, sync = null, teams = null, teamId = null, snap = null, stale = false, loadedAt = 0;
   let online = navigator.onLine, flash = '', flashError = '', conflicts = [];
   let myPoint = null, geoWatch = null, lastSent = 0, channel = null, refreshTimer = null;
-  let clientData = null, adminData = null;
+  let familyVisit = null, familyVisitId = 0, familyChannelId = 0, adminData = null;
+  const familyPanelHtml = new WeakMap();
   const driveCache = new Map();
   const uid = () => getSession()?.user?.id ?? null;
   const go = route => { location.hash = route; };
@@ -44,11 +45,12 @@ export function createRoundsApp({ client, getSession, getAccess, onUpdate, profi
     teardown();
     userId = id;
     sync = id ? createSync({ client, store, userId: id, onSettled: settled }) : null;
-    teams = null; snap = null; clientData = null; adminData = null;
+    teams = null; snap = null; adminData = null;
     teamId = id ? store.preference(id, 'team') : null;
   }
   function teardown() {
     if (channel) { client.removeChannel?.(channel.ch); channel = null; }
+    stopFamilyUpdates();
     stopGeo();
   }
   function settled(result) {
@@ -72,7 +74,7 @@ export function createRoundsApp({ client, getSession, getAccess, onUpdate, profi
       manager ? q('team_invites', b => b.eq('team_id', id).order('created_at')) : [],
       q('patients', b => b.eq('team_id', id).order('display_name')),
       q('care_tasks', b => b.eq('team_id', id).order('window_start')),
-      q('task_occurrences', b => b.eq('team_id', id).gte('due_start', range.start).lt('due_start', range.end).order('due_start')),
+      q('task_occurrences', b => b.eq('team_id', id).gt('due_end', range.start).lt('due_start', range.end).order('due_start')),
       q('care_notes', b => b.eq('team_id', id).order('created_at', { ascending: false }).limit(300)),
       q('emergency_alerts', b => b.eq('team_id', id).order('raised_at', { ascending: false }).limit(50)),
       q('messages', b => b.eq('team_id', id).order('sent_at', { ascending: false }).limit(200)),
@@ -115,7 +117,7 @@ export function createRoundsApp({ client, getSession, getAccess, onUpdate, profi
   }
   function scheduleRefresh() {
     clearTimeout(refreshTimer);
-    refreshTimer = setTimeout(async () => { await refresh(); quietRender(); }, 400);
+    refreshTimer = setTimeout(async () => { await refresh(); if (!liveFamilyVisit()) quietRender(); }, 400);
   }
   function subscribe() {
     if (!client.channel || channel?.teamId === teamId) return;
@@ -169,10 +171,27 @@ export function createRoundsApp({ client, getSession, getAccess, onUpdate, profi
   }, 30000);
   window.addEventListener('online', async () => {
     online = true;
+    const family = liveFamilyVisit();
+    if (family) {
+      void refreshFamily(family);
+      if (!sync?.pending().length) return;
+    }
     try { await flushAndRefresh(); } catch (failure) { flashError = failure.message; }
-    quietRender();
+    if (!liveFamilyVisit()) quietRender();
   });
-  window.addEventListener('offline', () => { online = false; stale = true; quietRender(); });
+  window.addEventListener('offline', () => {
+    online = false; stale = true;
+    const family = liveFamilyVisit();
+    if (family) { family.stale = true; updateFamilyPanels(family); }
+    else quietRender();
+  });
+  window.addEventListener('hashchange', () => {
+    if (!isCurrentFamily(familyVisit)) stopFamilyUpdates();
+  });
+  document.addEventListener('visibilitychange', () => {
+    const family = liveFamilyVisit();
+    if (!document.hidden && family) void refreshFamily(family);
+  });
 
   // UC-34 / NFR-02: latest point only, only while on shift.
   function startGeo() {
@@ -256,7 +275,7 @@ export function createRoundsApp({ client, getSession, getAccess, onUpdate, profi
     const now = Date.now();
     const range = todayRange();
     const mode = view.team.work_mode;
-    const occurrences = view.occurrences.filter(o => o.due_start < range.endToday);
+    const occurrences = view.occurrences.filter(o => R.occurrenceOverlaps(o, range.start, range.endToday));
     const rounds = R.buildRounds({ patients: view.patients, tasks: view.tasks, occurrences, me: userId, mode, isManager: manages(), now, origin: origin() });
     const me = mineMember(view);
     const shift = me?.on_shift
@@ -313,7 +332,7 @@ export function createRoundsApp({ client, getSession, getAccess, onUpdate, profi
     const point = R.patientPoint(patient);
     const drive = cachedDrive(point);
     const map = R.mapsLink(patient);
-    const items = view.occurrences.filter(o => o.patient_id === patientId && o.due_start < range.endToday)
+    const items = view.occurrences.filter(o => o.patient_id === patientId && R.occurrenceOverlaps(o, range.start, range.endToday))
       .map(o => ({ ...o, status: R.effectiveStatus(o, now), task: view.tasks.find(t => t.id === o.task_id) }));
     const notes = view.notes.filter(n => n.patient_id === patientId).sort((a, b) => (b.pinned - a.pinned) || String(b.created_at).localeCompare(String(a.created_at)));
     const taskOptions = [['', 'General note'], ...view.tasks.filter(t => t.patient_id === patientId).map(t => [t.id, t.title])];
@@ -346,11 +365,22 @@ export function createRoundsApp({ client, getSession, getAccess, onUpdate, profi
     const rows = [['Raised', a.raised_at], ['Assigned', a.assigned_at], ['Accepted', a.acknowledged_at], ['On scene', a.on_scene_at], [a.status === 'cancelled' ? 'Cancelled' : 'Closed', a.closed_at]].filter(([, t]) => t);
     return `<ol class="timeline">${rows.map(([l, t]) => `<li><strong>${l}</strong> ${R.formatTime(t)}</li>`).join('')}</ol>`;
   }
+  const alertCall = a => a && R.OPEN_ALERT_STATUSES.includes(a.status) ? '<a class="btn danger call-911" href="tel:911">Call 911</a>' : '';
+  const alertHeading = (a, patientName) => `<div class="row wrap" style="justify-content:space-between"><h1>${esc(R.ALERT_KINDS[a.kind])} · ${esc(R.firstName(patientName))}</h1>${pill(a.status)}</div>`;
+  function alertMessage(a) {
+    const message = R.raiserMessage(a);
+    return `<div class="raiser-message ${message.tone}">${esc(message.text)}</div>`;
+  }
+  function alertDetails(a) {
+    return `${a.details ? `<p>${esc(a.details)}</p>` : ''}<p class="small muted">Raised by ${esc(a.raised_by_name)} at ${R.formatTime(a.raised_at)}${a.responder_name ? ` · Responder: ${esc(a.responder_name)}` : ''}${a.eta_minutes != null ? ` · ETA ${a.eta_minutes} min${a.eta_approx ? ' (approx.)' : ''}` : ''}</p>
+      ${a.outcome ? `<p><strong>${esc(R.ALERT_OUTCOMES[a.outcome])}</strong>: ${esc(a.outcome_note ?? '')}</p>` : ''}${a.cancel_reason ? `<p>Cancelled: ${esc(a.cancel_reason)}</p>` : ''}
+      ${alertTimeline(a)}`;
+  }
+  const canCancelAlert = (a, manager = false) => a && (a.raised_by === userId || manager) && ['raised', 'assigned'].includes(a.status);
+  const cancelAlertForm = a => `<details class="inline-form"><summary>Cancel alert</summary><form data-rounds-form="cancelAlert">${hidden('alert', a.id)}<div class="field"><label for="cancel-reason">Reason</label><input id="cancel-reason" name="reason" required minlength="2" maxlength="300"></div>${button('Cancel alert', 'secondary small')}</form></details>`;
   function alertPage(a, { patientName, base, view }) {
     const isMember = base === 'rounds';
     const manager = isMember && manages();
-    const open = R.OPEN_ALERT_STATUSES.includes(a.status);
-    const message = R.raiserMessage(a);
     const actions = [];
     if (isMember && a.status === 'assigned' && a.responder_id === userId) actions.push(`<form data-rounds-form="ackAlert">${hidden('alert', a.id)}${hidden('patient', a.patient_id)}${button('Accept and go', 'danger')}</form>`);
     if (isMember && a.status === 'escalated') actions.push(`<form data-rounds-form="ackAlert">${hidden('alert', a.id)}${hidden('patient', a.patient_id)}${button('I’ll go', 'danger')}</form>`);
@@ -362,14 +392,10 @@ export function createRoundsApp({ client, getSession, getAccess, onUpdate, profi
       const options = view.members.map(m => [m.user_id, `${m.display_name}${m.on_shift ? '' : ' (off shift)'}${m.user_id === suggested ? ' · suggested' : ''}`]);
       actions.push(`<form data-rounds-form="assignAlert" class="row wrap">${hidden('alert', a.id)}${select('responder', 'Send', options, a.responder_id ?? suggested ?? '')}${button(a.status === 'raised' ? 'Send this caregiver' : 'Reassign', 'secondary')}</form>${a.status === 'raised' && a.lead_deadline ? `<p class="small muted">If you don’t choose by ${R.formatTime(a.lead_deadline)}, the suggested caregiver is sent automatically.</p>` : ''}`);
     }
-    if ((a.raised_by === userId || manager) && ['raised', 'assigned'].includes(a.status))
-      actions.push(`<details class="inline-form"><summary>Cancel alert</summary><form data-rounds-form="cancelAlert">${hidden('alert', a.id)}<div class="field"><label for="cancel-reason">Reason</label><input id="cancel-reason" name="reason" required minlength="2" maxlength="300"></div>${button('Cancel alert', 'secondary small')}</form></details>`);
-    const body = `<a href="#${base === 'client' ? 'client' : 'rounds/alerts'}">← Back</a>${open ? `<a class="btn danger call-911" href="tel:911">Call 911</a>` : ''}
-      <div class="panel"><div class="row wrap" style="justify-content:space-between"><h1>${esc(R.ALERT_KINDS[a.kind])} · ${esc(R.firstName(patientName))}</h1>${pill(a.status)}</div>
-      <div class="raiser-message ${message.tone}" role="status">${esc(message.text)}</div>
-      ${a.details ? `<p>${esc(a.details)}</p>` : ''}<p class="small muted">Raised by ${esc(a.raised_by_name)} at ${R.formatTime(a.raised_at)}${a.responder_name ? ` · Responder: ${esc(a.responder_name)}` : ''}${a.eta_minutes != null ? ` · ETA ${a.eta_minutes} min${a.eta_approx ? ' (approx.)' : ''}` : ''}</p>
-      ${a.outcome ? `<p><strong>${esc(R.ALERT_OUTCOMES[a.outcome])}</strong>: ${esc(a.outcome_note ?? '')}</p>` : ''}${a.cancel_reason ? `<p>Cancelled: ${esc(a.cancel_reason)}</p>` : ''}
-      ${alertTimeline(a)}<div class="stack">${actions.join('')}</div></div>`;
+    if (canCancelAlert(a, manager)) actions.push(cancelAlertForm(a));
+    const body = `<a href="#${base === 'client' ? 'client' : 'rounds/alerts'}">← Back</a>${alertCall(a)}
+      <div class="panel">${alertHeading(a, patientName)}<div role="status">${alertMessage(a)}</div>${alertDetails(a)}
+      <div class="stack">${actions.join('')}</div></div>`;
     return base === 'client' ? body : shell('rounds/alerts', view, body);
   }
   function alertsPage(view) {
@@ -447,7 +473,7 @@ export function createRoundsApp({ client, getSession, getAccess, onUpdate, profi
   function assignPage(view) {
     if (!manages()) return shell('rounds', view, '<div class="panel"><h1>Restricted</h1><p>Only the lead assigns work.</p></div>');
     const range = todayRange();
-    const open = view.occurrences.filter(o => R.OPEN_STATUSES.includes(o.status) && o.due_start < range.endToday);
+    const open = view.occurrences.filter(o => R.OPEN_STATUSES.includes(o.status) && R.occurrenceOverlaps(o, range.start, range.endToday));
     const options = [['', 'Choose…'], ...view.members.map(m => [m.user_id, `${m.display_name}${m.on_shift ? ' (on shift)' : ''}`])];
     const groups = view.patients.map(p => ({ p, items: open.filter(o => o.patient_id === p.id) })).filter(g => g.items.length);
     return shell('rounds', view, `<a href="#rounds">← Today</a>${title('Assign today’s work', 'Assign a patient’s whole day, or single tasks. Assignees are notified.')}
@@ -466,28 +492,140 @@ export function createRoundsApp({ client, getSession, getAccess, onUpdate, profi
   // -------------------------------------------------------------------------
   // Client (family) page and admin team setup
   // -------------------------------------------------------------------------
-  async function loadClient() {
-    const [followed, alerts] = await Promise.all([
-      client.rpc('get_followed_patients'),
-      client.from('emergency_alerts').select('*').order('raised_at', { ascending: false }).limit(20),
-    ]);
-    if (followed.error || alerts.error) throw new Error('Your linked patients could not be loaded.');
-    clientData = { followed: followed.data ?? [], alerts: alerts.data ?? [] };
+  function isCurrentFamily(visit) {
+    return !!visit && visit === familyVisit && uid() === visit.userId && location.hash.slice(1) === visit.route;
+  }
+  const liveFamilyVisit = () => isCurrentFamily(familyVisit) && familyVisit.poll ? familyVisit : null;
+  function stopFamilyUpdates() {
+    const visit = familyVisit;
+    familyVisit = null;
+    if (!visit) return;
+    clearInterval(visit.poll);
+    clearTimeout(visit.refreshTimer);
+    visit.controller?.abort();
+    if (visit.channel) void client.removeChannel?.(visit.channel);
+  }
+  function loadFamily(visit) {
+    if (visit.request) return visit.request;
+    const controller = new AbortController();
+    visit.controller = controller;
+    const timeout = setTimeout(() => controller.abort(), visit.alertId ? 4000 : 10000);
+    const bounded = query => query.abortSignal?.(controller.signal) ?? query;
+    const query = client.from('emergency_alerts').select('*');
+    const alerts = visit.alertId ? query.eq('id', visit.alertId) : query.order('raised_at', { ascending: false }).limit(20);
+    visit.request = Promise.all([bounded(client.rpc('get_followed_patients')), bounded(alerts)]).then(([followed, alerts]) => {
+      if (followed.error || alerts.error) throw new Error('Your linked patients and alerts could not be loaded.');
+      if (isCurrentFamily(visit)) {
+        visit.data = { followed: followed.data ?? [], alerts: alerts.data ?? [] };
+        visit.stale = !online;
+      }
+    }).finally(() => {
+      clearTimeout(timeout);
+      visit.controller = null;
+      visit.request = null;
+      if (visit.refreshPending) {
+        visit.refreshPending = false;
+        scheduleFamilyRefresh(visit);
+      }
+    });
+    return visit.request;
+  }
+  function scheduleFamilyRefresh(visit) {
+    if (!isCurrentFamily(visit) || visit.refreshTimer) return;
+    visit.refreshTimer = setTimeout(() => {
+      visit.refreshTimer = null;
+      void refreshFamily(visit);
+    }, 150);
+  }
+  function subscribeFamily(visit) {
+    if (!client.channel) return;
+    const patients = [...new Set(visit.data.followed.map(f => f.patient_id).filter(R.isUuid))].sort();
+    const filters = [visit.alertId ? `id=eq.${visit.alertId}` : `raised_by=eq.${visit.userId}`];
+    if (!visit.alertId) for (let i = 0; i < patients.length; i += 100)
+      filters.push(`patient_id=in.(${patients.slice(i, i + 100).join(',')})`);
+    const key = filters.join('|');
+    if (visit.channel && visit.filterKey === key) return;
+    const previous = visit.channel;
+    const ch = client.channel(`rounds-family-${++familyChannelId}`);
+    visit.channel = ch;
+    visit.filterKey = key;
+    if (previous) void client.removeChannel?.(previous);
+    for (const filter of filters) for (const event of ['INSERT', 'UPDATE']) {
+      ch.on('postgres_changes', { event, schema: 'public', table: 'emergency_alerts', filter }, () => {
+        if (visit.channel === ch) scheduleFamilyRefresh(visit);
+      });
+    }
+    ch.subscribe(status => {
+      if (!isCurrentFamily(visit) || visit.channel !== ch) return;
+      if (status === 'SUBSCRIBED') scheduleFamilyRefresh(visit);
+      if (status === 'CLOSED') visit.channel = null;
+    });
+  }
+  async function refreshFamily(visit) {
+    if (!isCurrentFamily(visit)) {
+      if (visit === familyVisit) stopFamilyUpdates();
+      return;
+    }
+    if (!online) return;
+    if (visit.request) { visit.refreshPending = true; return; }
+    try { await loadFamily(visit); } catch { visit.stale = true; }
+    if (!isCurrentFamily(visit)) return;
+    subscribeFamily(visit);
+    updateFamilyPanels(visit);
+  }
+
+  function familySections(visit) {
+    const { followed, alerts } = visit.data;
+    const name = pid => followed.find(f => f.patient_id === pid)?.display_name;
+    const connection = visit.stale ? '<p class="small muted">Alert updates are paused. Showing the last known status.</p>' : '';
+    if (visit.alertId) {
+      const a = alerts[0];
+      return { connection, call: alertCall(a), heading: a ? alertHeading(a, name(a.patient_id) ?? 'Patient') : '<h1>Alert unavailable</h1>',
+        message: a ? alertMessage(a) : '', details: a ? alertDetails(a) : '', actions: canCancelAlert(a) ? cancelAlertForm(a) : '' };
+    }
+    return { connection,
+      patients: `<h2>Your family members</h2>${followed.length ? `<ul class="member-list">${followed.map(f => `<li><span><strong>${esc(f.display_name)}</strong> <span class="small muted">${esc(f.team_name)}</span></span><a class="btn danger small" href="#client/help/${f.patient_id}">Request help</a></li>`).join('')}</ul>` : '<p>No one is linked to your account yet. A care team lead can link your account to a patient.</p>'}<p class="small muted">If anyone is in danger, call 911 first.</p>`,
+      alerts: alerts.length ? `<div class="panel"><h2>Your alerts</h2><ul class="plain-list">${alerts.map(a => `<li><a href="#client/alert/${a.id}">${esc(R.ALERT_KINDS[a.kind])} · ${esc(R.firstName(name(a.patient_id)))}</a> ${pill(a.status)} <span class="tiny muted">${R.formatDay(a.raised_at)} ${R.formatTime(a.raised_at)}</span></li>`).join('')}</ul></div>` : '',
+    };
+  }
+  function updateFamilyPanels(visit) {
+    const root = document.querySelector(`[data-family-view="${visit.id}"]`);
+    if (!root) return false;
+    // Keep profile and cancellation drafts outside the changing alert status.
+    for (const [name, html] of Object.entries(familySections(visit))) {
+      const panel = root.querySelector(`[data-family-section="${name}"]`);
+      if (!panel || familyPanelHtml.get(panel) === html) continue;
+      if (panel.innerHTML !== html) panel.innerHTML = html;
+      familyPanelHtml.set(panel, html);
+    }
+    return true;
   }
   async function clientPage(route, wrap) {
-    await loadClient();
+    if (!userId || route !== location.hash.slice(1)) return '';
     const [, section, id] = route.split('/');
-    const name = pid => clientData.followed.find(f => f.patient_id === pid)?.display_name;
-    if (section === 'help' && R.isUuid(id) && name(id)) return wrap(helpPage(id, name(id), 'client'), 'client');
-    if (section === 'alert' && R.isUuid(id)) {
-      const alert = clientData.alerts.find(a => a.id === id);
-      if (alert) return wrap(alertPage(alert, { patientName: name(alert.patient_id) ?? 'Patient', base: 'client' }), 'client');
+    if (!isCurrentFamily(familyVisit)) {
+      stopFamilyUpdates();
+      familyVisit = { id: ++familyVisitId, route, userId, alertId: section === 'alert' && R.isUuid(id) ? id.toLowerCase() : null };
     }
+    const visit = familyVisit;
+    try { await loadFamily(visit); } catch (failure) {
+      if (!visit.data) throw failure;
+      visit.stale = true;
+    }
+    if (!isCurrentFamily(visit)) return '';
+    const patient = R.isUuid(id) && visit.data.followed.find(f => f.patient_id === id.toLowerCase());
+    if (section === 'help' && patient) return wrap(helpPage(id, patient.display_name, 'client'), 'client');
+    const panels = familySections(visit);
+    const panel = (name, attrs = '') => `<div data-family-section="${name}" ${attrs}>${panels[name]}</div>`;
+    const body = html => wrap(`<div data-family-view="${visit.id}">${html}</div>`, 'client');
+    subscribeFamily(visit);
+    visit.poll ??= setInterval(() => { if (!document.hidden) void refreshFamily(visit); }, visit.alertId ? 5000 : 15000);
+    if (visit.alertId) return body(`<a href="#client">← Back</a>${panel('call')}${panel('connection', 'role="status"')}
+      <div class="panel">${panel('heading')}${panel('message', 'role="status"')}${panel('details')}${panel('actions', 'class="stack"')}</div>`);
     const access = getAccess();
-    return wrap(`<div class="portal-title"><div><div class="eyebrow">Family account</div><h1>Hello, ${esc(access?.full_name || 'there')}.</h1><p>Request help for a family member linked to your account.</p></div></div>
-      <div class="dashboard-grid"><div><div class="panel"><h2>Your family members</h2>${clientData.followed.length ? `<ul class="member-list">${clientData.followed.map(f => `<li><span><strong>${esc(f.display_name)}</strong> <span class="small muted">${esc(f.team_name)}</span></span><a class="btn danger small" href="#client/help/${f.patient_id}">Request help</a></li>`).join('')}</ul>` : '<p>No one is linked to your account yet. A care team lead can link your account to a patient.</p>'}<p class="small muted">If anyone is in danger, call 911 first.</p></div>
-      ${clientData.alerts.length ? `<div class="panel"><h2>Your alerts</h2><ul class="plain-list">${clientData.alerts.map(a => `<li><a href="#client/alert/${a.id}">${esc(R.ALERT_KINDS[a.kind])} · ${esc(R.firstName(name(a.patient_id)))}</a> ${pill(a.status)} <span class="tiny muted">${R.formatDay(a.raised_at)} ${R.formatTime(a.raised_at)}</span></li>`).join('')}</ul></div>` : ''}</div>
-      <div class="panel"><h2>Your profile</h2>${profileForm()}<a href="#recover">Request a password reset</a></div></div>`, 'client');
+    return body(`<div class="portal-title"><div><div class="eyebrow">Family account</div><h1>Hello, ${esc(access?.full_name || 'there')}.</h1><p>Request help for a family member linked to your account.</p></div></div>
+      ${panel('connection', 'role="status"')}<div class="dashboard-grid"><div>${panel('patients', 'class="panel"')}${panel('alerts')}</div>
+      <div class="panel"><h2>Your profile</h2>${profileForm()}<a href="#recover">Request a password reset</a></div></div>`);
   }
   async function loadAdmin() {
     const [t, m, i] = await Promise.all([
@@ -537,6 +675,9 @@ export function createRoundsApp({ client, getSession, getAccess, onUpdate, profi
     return todayPage(view);
   }
   function afterRender() {
+    if (!isCurrentFamily(familyVisit)) stopFamilyUpdates();
+    const family = liveFamilyVisit();
+    if (family && !updateFamilyPanels(family)) stopFamilyUpdates();
     const form = document.querySelector('[data-rounds-form="saveTask"]');
     if (form) updatePreview(form);
     const stop = location.hash.match(/^#rounds\/stop\/([0-9a-f-]{36})$/i);
@@ -612,7 +753,7 @@ export function createRoundsApp({ client, getSession, getAccess, onUpdate, profi
     },
     arriveAlert: async d => { await rpc('arrive_alert', { alert_id: d.alert }); flash = 'Marked on scene.'; await refresh(); },
     resolveAlert: async d => { await rpc('resolve_alert', { alert_id: d.alert, outcome: d.outcome, outcome_note: d.outcome_note.trim() }); flash = 'Alert resolved.'; await refresh(); },
-    cancelAlert: async d => { await rpc('cancel_alert', { alert_id: d.alert, reason: d.reason.trim() }); flash = 'Alert cancelled.'; if (location.hash.startsWith('#client')) clientData = null; else await refresh(); },
+    cancelAlert: async d => { await rpc('cancel_alert', { alert_id: d.alert, reason: d.reason.trim() }); flash = 'Alert cancelled.'; if (!location.hash.startsWith('#client')) await refresh(); },
     assignAlert: async d => { await rpc('assign_alert', { alert_id: d.alert, responder: d.responder }); flash = 'Responder notified. They have 2 minutes to accept.'; await refresh(); },
     assignTask: async d => { if (!d.assignee) throw new Error('Choose a team member.'); await rpc('assign_task', { occurrence: d.occurrence, assignee: d.assignee }); flash = 'Assigned.'; await refresh(); },
     assignDay: async d => { if (!d.assignee) throw new Error('Choose a team member.'); const n = await rpc('assign_patient_day', { patient: d.patient, day: d.day, assignee: d.assignee }); flash = `${n} task${n === 1 ? '' : 's'} assigned.`; await refresh(); },

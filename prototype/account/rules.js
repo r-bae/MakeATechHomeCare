@@ -4,15 +4,15 @@ export function accessDecision(route, access) {
   if (!access) return 'signin';
   if (section === 'admin') return access.role === 'admin' ? 'allow' : 'forbidden';
   if (section === 'caregiver') return access.role === 'caregiver' && access.approval === 'approved' ? 'allow' : 'forbidden';
-  // Care team membership is enforced by row-level security; administrators set
-  // teams up from the admin workspace and are never team members themselves.
-  if (section === 'rounds') return access.role === 'admin' ? 'forbidden' : 'allow';
+  // Care team membership and prior approval decisions are enforced by the database.
+  if (section === 'rounds') return access.role === 'admin' || access.approval === 'suspended' ? 'forbidden' : 'allow';
   return access.role === 'admin' ? 'forbidden' : 'allow';
 }
 
 /** Where an account lands after sign-in. */
 export function homeFor(access, onTeam) {
   if (access?.role === 'admin') return 'admin';
+  if (access?.approval === 'suspended') return 'client';
   if (onTeam || (access?.role === 'caregiver' && access.approval === 'approved')) return 'rounds';
   return 'client';
 }

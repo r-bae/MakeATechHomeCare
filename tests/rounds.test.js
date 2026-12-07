@@ -4,6 +4,7 @@ import {
   buildRounds, checkInState, lastSeenAfter, previewOccurrences, pacificToUtc, canTransition, canAlertTransition,
   chooseResponder, nextAlertStep, raiserMessage, acceptDeviceTime, enqueue, applyPending, canClaim, canAddMember,
   canHandOff, managesTeam, straightLineMinutes, patientPoint, validateTask, effectiveStatus, reminderTitle,
+  occurrenceOverlaps,
 } from '../prototype/rounds/rules.js';
 import { createStore, createSync } from '../prototype/rounds/store.js';
 
@@ -12,6 +13,15 @@ const at = minutes => new Date(Date.parse(now) + minutes * 60000).toISOString();
 const patient = (id, name, extra = {}) => ({ id, display_name: name, address: '', lat: 33.68, lng: -117.82, check_in_interval_min: 120, last_seen_at: at(-10), ...extra });
 const task = (id, priority = 'normal', title = id) => ({ id, priority, title });
 const occ = (id, patient_id, task_id, start, end, extra = {}) => ({ id, patient_id, task_id, due_start: at(start), due_end: at(end), status: 'scheduled', assigned_to: null, ...extra });
+
+test('a visit that starts before midnight remains in the next day until its window ends', () => {
+  const start = '2026-12-07T08:00:00.000Z';
+  const end = '2026-12-08T08:00:00.000Z';
+  const overnight = { due_start: '2026-12-07T07:30:00+00:00', due_end: '2026-12-07T09:30:00+00:00' };
+  assert.equal(occurrenceOverlaps(overnight, start, end), true);
+  assert.equal(occurrenceOverlaps({ ...overnight, due_end: '2026-12-07T08:00:00+00:00' }, start, end), false);
+  assert.equal(occurrenceOverlaps({ due_start: '2026-12-08T08:00:00+00:00', due_end: '2026-12-08T09:00:00+00:00' }, start, end), false);
+});
 
 test('U-09 rounds put overdue tasks first, most overdue first', () => {
   const patients = [patient('a', 'Ana A'), patient('b', 'Ben B'), patient('c', 'Cy C')];

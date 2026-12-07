@@ -204,6 +204,10 @@ set local role authenticated;
 select pg_temp.as_user('a0000000-0000-4000-8000-000000000003');
 select public.acknowledge_alert((select id from ids where name='alert'));
 select pg_temp.assert_true((select status='acknowledged' and eta_minutes is not null and eta_approx from public.emergency_alerts), 'escalated alert can still be accepted; ETA approx');
+reset role;
+select private.escalate_alert((select id from ids where name='alert'));
+select pg_temp.assert_true((select status='acknowledged' and responder_id='a0000000-0000-4000-8000-000000000003' from public.emergency_alerts), 'stale escalation preserves accepted responder');
+set local role authenticated;
 select public.arrive_alert((select id from ids where name='alert'));
 do $$ begin
   perform public.resolve_alert((select id from ids where name='alert'),'no_injury','');
@@ -224,6 +228,30 @@ select pg_temp.assert_true((select count(*)=0 from public.reminders where user_i
 select pg_temp.as_user('a0000000-0000-4000-8000-000000000004');
 select public.set_shift((select id from ids where name='led'),false);
 select pg_temp.assert_true((select count(*)=0 from public.caregiver_locations where user_id='a0000000-0000-4000-8000-000000000004'), 'location deleted at end of shift');
+
+-- The account-review decision takes effect for existing team members immediately.
+reset role;
+insert into public.caregiver_applications(id,email,full_name,city,license_type,license_number,license_expires,experience_years,hourly_rate,travel_radius,bio)
+values ('f0000000-0000-4000-8000-000000000001','lead@example.invalid','Lee Lead','Irvine','RN','TEST-123','2099-01-01',5,65,20,'Fictional caregiver application.');
+set local role authenticated;
+select pg_temp.as_user('a0000000-0000-4000-8000-000000000001');
+select public.review_application('f0000000-0000-4000-8000-000000000001','approved','Approved for test');
+select public.review_application('f0000000-0000-4000-8000-000000000001','suspended','Suspended for test');
+select pg_temp.as_user('a0000000-0000-4000-8000-000000000002');
+select pg_temp.assert_true((select count(*)=0 from public.get_my_teams()), 'suspended caregiver has no active teams');
+select pg_temp.assert_true((select count(*)=0 from public.patients), 'suspension immediately revokes patient reads');
+do $$ begin
+  perform public.update_team((select id from ids where name='led'),'No access','led',120);
+  raise exception 'Suspended lead unexpectedly changed a team';
+exception when insufficient_privilege then null; end $$;
+do $$ begin
+  perform public.update_location(33.0,-117.0);
+  raise exception 'Suspended caregiver unexpectedly sent a location';
+exception when insufficient_privilege then null; end $$;
+select pg_temp.as_user('a0000000-0000-4000-8000-000000000001');
+select public.review_application('f0000000-0000-4000-8000-000000000001','approved','Reapproved for test');
+select pg_temp.as_user('a0000000-0000-4000-8000-000000000002');
+select pg_temp.assert_true((select count(*)=1 from public.get_my_teams()), 'reapproval restores existing team access');
 
 reset role;
 select 'All Care Rounds assertions passed; fixture changes rolled back.' as result;

@@ -45,6 +45,7 @@ test('public applications require the expected challenge action and production h
 test('Care Rounds requires sign-in and is closed to administrators', () => {
   assert.equal(accessDecision('rounds', null), 'signin');
   assert.equal(accessDecision('rounds/stop/x', {role:'client'}), 'allow');
+  assert.equal(accessDecision('rounds/stop/x', {role:'client',approval:'suspended'}), 'forbidden');
   assert.equal(accessDecision('rounds', {role:'caregiver',approval:'approved'}), 'allow');
   assert.equal(accessDecision('rounds', {role:'admin'}), 'forbidden');
   assert.equal(accessDecision('client', {role:'admin'}), 'forbidden');
@@ -54,5 +55,6 @@ test('accounts land on the right workspace', () => {
   assert.equal(homeFor({role:'client'}, true), 'rounds');
   assert.equal(homeFor({role:'caregiver',approval:'approved'}, false), 'rounds');
   assert.equal(homeFor({role:'caregiver',approval:'suspended'}, false), 'client');
+  assert.equal(homeFor({role:'client',approval:'suspended'}, true), 'client');
   assert.equal(homeFor({role:'client'}, false), 'client');
 });
