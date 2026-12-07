@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { accessDecision, validateApplication, authCallbackState, validChallenge } from '../prototype/account/rules.js';
+import { accessDecision, validateApplication, authCallbackState, validChallenge, homeFor } from '../prototype/account/rules.js';
 
 test('protected routes require an authenticated profile', () => {
   assert.equal(accessDecision('caregiver', null), 'signin');
@@ -41,4 +41,22 @@ test('expired invitation fragments expose recovery rather than silently going ho
 test('public applications require the expected challenge action and production hostname',()=>{
   assert.equal(validChallenge({success:true,action:'caregiver_application',hostname:'makeatechhomecare.org'},['makeatechhomecare.org']),true);
   for(const change of [{success:false},{action:'login'},{hostname:'localhost'}])assert.equal(validChallenge({success:true,action:'caregiver_application',hostname:'makeatechhomecare.org',...change},['makeatechhomecare.org']),false);
+});
+test('Care Rounds requires sign-in and is closed to administrators', () => {
+  assert.equal(accessDecision('rounds', null), 'signin');
+  assert.equal(accessDecision('rounds/stop/x', {role:'client'}), 'allow');
+  for (const approval of ['rejected', 'needs_changes', 'suspended']) {
+    assert.equal(accessDecision('rounds/stop/x', {role:'client',approval}), 'forbidden');
+  }
+  assert.equal(accessDecision('rounds', {role:'caregiver',approval:'approved'}), 'allow');
+  assert.equal(accessDecision('rounds', {role:'admin'}), 'forbidden');
+  assert.equal(accessDecision('client', {role:'admin'}), 'forbidden');
+});
+test('accounts land on the right workspace', () => {
+  assert.equal(homeFor({role:'admin'}, false), 'admin');
+  assert.equal(homeFor({role:'client'}, true), 'rounds');
+  assert.equal(homeFor({role:'caregiver',approval:'approved'}, false), 'rounds');
+  assert.equal(homeFor({role:'caregiver',approval:'suspended'}, false), 'client');
+  assert.equal(homeFor({role:'client',approval:'suspended'}, true), 'client');
+  assert.equal(homeFor({role:'client'}, false), 'client');
 });

@@ -1,10 +1,22 @@
+const approvalBlocksRounds = access => ['rejected', 'needs_changes', 'suspended'].includes(access?.approval);
+
 export function accessDecision(route, access) {
   const section = route.split('/')[0];
-  if (!['client', 'caregiver', 'admin'].includes(section)) return 'allow';
+  if (!['client', 'caregiver', 'admin', 'rounds'].includes(section)) return 'allow';
   if (!access) return 'signin';
   if (section === 'admin') return access.role === 'admin' ? 'allow' : 'forbidden';
   if (section === 'caregiver') return access.role === 'caregiver' && access.approval === 'approved' ? 'allow' : 'forbidden';
-  return access.role === 'client' ? 'allow' : 'forbidden';
+  // Care team membership and prior approval decisions are enforced by the database.
+  if (section === 'rounds') return access.role === 'admin' || approvalBlocksRounds(access) ? 'forbidden' : 'allow';
+  return access.role === 'admin' ? 'forbidden' : 'allow';
+}
+
+/** Where an account lands after sign-in. */
+export function homeFor(access, onTeam) {
+  if (access?.role === 'admin') return 'admin';
+  if (approvalBlocksRounds(access)) return 'client';
+  if (onTeam || (access?.role === 'caregiver' && access.approval === 'approved')) return 'rounds';
+  return 'client';
 }
 
 export function validateApplication(input) {

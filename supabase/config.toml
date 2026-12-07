@@ -32,3 +32,5 @@ secure_password_change = true
 verify_jwt = false
 [functions.caregiver-invitation]
 verify_jwt = false
+[functions.team-invitation]
+verify_jwt = false
