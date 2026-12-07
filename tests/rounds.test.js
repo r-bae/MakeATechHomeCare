@@ -5,6 +5,7 @@ import {
   chooseResponder, nextAlertStep, raiserMessage, acceptDeviceTime, enqueue, applyPending, canClaim, canAddMember,
   canHandOff, managesTeam, straightLineMinutes, patientPoint, validateTask, effectiveStatus, reminderTitle,
 } from '../prototype/rounds/rules.js';
+import { createStore, createSync } from '../prototype/rounds/store.js';
 
 const now = '2026-12-07T20:00:00.000Z'; // 12:00 PM Pacific
 const at = minutes => new Date(Date.parse(now) + minutes * 60000).toISOString();
@@ -151,6 +152,29 @@ test('U-15 device time is trusted only if not in the future and within 12 hours'
   assert.equal(acceptDeviceTime(at(60), now), now);
   assert.equal(acceptDeviceTime(at(-13 * 60), now), now);
   assert.equal(acceptDeviceTime('not a date', now), now);
+});
+
+test('a failed browser storage write rejects a queued change', () => {
+  const storage = {
+    getItem: () => null,
+    setItem() { throw new DOMException('Storage quota exceeded', 'QuotaExceededError'); },
+  };
+  const sync = createSync({ store: createStore(storage), userId: 'me' });
+  assert.throws(() => sync.add('complete', { occurrence: '1' }), /could not save.*device/i);
+  assert.deepEqual(sync.pending(), []);
+});
+
+test('pending notes and chat only appear in their own team workspace', () => {
+  const snapshot = { team: { id: 'a' }, occurrences: [], patients: [patient('a-patient', 'Ana')] };
+  const queue = [
+    { client_op_id: 'a-msg', kind: 'message', args: { team: 'a', body: 'Own team' } },
+    { client_op_id: 'b-msg', kind: 'message', args: { team: 'b', body: 'Other team' } },
+    { client_op_id: 'a-note', kind: 'note', args: { patient: 'a-patient', body: 'Own patient' } },
+    { client_op_id: 'b-note', kind: 'note', args: { patient: 'b-patient', body: 'Other patient' } },
+  ];
+  const view = applyPending(snapshot, queue, 'me');
+  assert.deepEqual(view.messages.map(message => message.id), ['a-msg']);
+  assert.deepEqual(view.notes.map(note => note.id), ['a-note']);
 });
 
 test('U-17 work modes: Solo has one caregiver and no hand-off; Led restricts claiming', () => {

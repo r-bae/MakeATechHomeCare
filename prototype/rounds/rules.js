@@ -312,9 +312,9 @@ export function applyPending(snapshot, queue, me) {
       Object.assign(occ, { status: 'claimed', assigned_to: me, pending: true });
     } else if (op.kind === 'handoff' && occ && occ.assigned_to === me) {
       Object.assign(occ, { status: 'due', assigned_to: null, pending: true });
-    } else if (op.kind === 'note') {
+    } else if (op.kind === 'note' && patients.some(patient => patient.id === op.args.patient)) {
       notes.unshift({ id: op.client_op_id, patient_id: op.args.patient, task_id: op.args.task, body: op.args.body, pinned: op.args.pinned, author_id: me, author_name: 'You', created_at: op.created_at, pending: true });
-    } else if (op.kind === 'message') {
+    } else if (op.kind === 'message' && op.args.team === snapshot.team?.id) {
       messages.push({ id: op.client_op_id, team_id: op.args.team, sender_id: me, sender_name: 'You', recipient_id: op.args.recipient, patient_id: op.args.patient, kind: op.args.kind, body: op.args.body, sent_at: op.created_at, pending: true });
     }
   }

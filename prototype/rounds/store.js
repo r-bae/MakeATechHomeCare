@@ -15,7 +15,13 @@ export function createStore(storage = globalThis.localStorage) {
     snapshot: (user, team) => read(storage, `${prefix}${user}.snap.${team}`, null),
     saveSnapshot: (user, team, snapshot) => write(`${prefix}${user}.snap.${team}`, snapshot),
     queue: user => read(storage, `${prefix}${user}.queue`, []),
-    saveQueue: (user, queue) => write(`${prefix}${user}.queue`, queue),
+    saveQueue(user, queue) {
+      try {
+        storage.setItem(`${prefix}${user}.queue`, JSON.stringify(queue));
+      } catch (cause) {
+        throw new Error('Could not save your change on this device. Check browser storage and try again.', { cause });
+      }
+    },
     preference: (user, name, fallback = null) => read(storage, `${prefix}${user}.pref.${name}`, fallback),
     savePreference: (user, name, value) => write(`${prefix}${user}.pref.${name}`, value),
     clearAll() {

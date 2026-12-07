@@ -167,7 +167,11 @@ export function createRoundsApp({ client, getSession, getAccess, onUpdate, profi
     offlineReminders();
     if (/^rounds$/.test(location.hash.slice(1))) quietRender();
   }, 30000);
-  window.addEventListener('online', async () => { online = true; await flushAndRefresh(); quietRender(); });
+  window.addEventListener('online', async () => {
+    online = true;
+    try { await flushAndRefresh(); } catch (failure) { flashError = failure.message; }
+    quietRender();
+  });
   window.addEventListener('offline', () => { online = false; stale = true; quietRender(); });
 
   // UC-34 / NFR-02: latest point only, only while on shift.
