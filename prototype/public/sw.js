@@ -40,10 +40,12 @@ self.addEventListener('fetch', event => {
     return;
   }
   event.respondWith((async () => {
-    const cached = await caches.match(request);
+    // The same build asset may send different Origin headers on preload and reuse.
+    const isBuildAsset = url.pathname.startsWith('/assets/');
+    const cached = await caches.match(request, { ignoreVary: isBuildAsset });
     if (cached) return cached;
     const response = await fetch(request);
-    if (response.ok && url.pathname.startsWith('/assets/')) (await caches.open(CACHE)).put(request, response.clone());
+    if (response.ok && isBuildAsset) (await caches.open(CACHE)).put(request, response.clone());
     return response;
   })());
 });
