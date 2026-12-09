@@ -287,11 +287,15 @@ export function createRoundsApp({ client, getSession, getAccess, onUpdate, profi
       const map = R.mapsLink(stop.patient);
       return `<li class="stop tier-${stop.tier}"><div class="stop-number" aria-hidden="true">${index + 1}</div><div class="stop-body"><h3><a href="#rounds/stop/${stop.patient.id}">${esc(stop.patient.display_name)}</a></h3><p class="stop-reason">${esc(stop.reason)}</p><div class="stop-tasks">${stop.items.map(i => `${pill(i.status)} <span>${esc(i.task?.title ?? 'Task')} · ${R.formatTime(i.due_start)}</span>`).join('<br>')}</div><p class="small muted">${esc(driveLabel(drive))}${point?.approx ? ' · location approximate' : ''}</p></div><div class="stop-actions"><a class="btn small" href="#rounds/stop/${stop.patient.id}">Open</a>${map ? `<a class="btn secondary small" href="${attr(map)}" target="_blank" rel="noopener">Navigate</a>` : ''}</div></li>`;
     };
+    const laterStops = rounds.later.map(({ patient, items }) => {
+      const tasks = items.map(item => `<li>${esc(item.task?.title ?? 'Task')} <span class="muted">· ${R.formatTime(item.due_start)}–${R.formatTime(item.due_end)}</span></li>`).join('');
+      return `<li><a href="#rounds/stop/${patient.id}">${esc(patient.display_name)}</a><ul>${tasks}</ul></li>`;
+    }).join('');
     const notifyAsk = 'Notification' in window && Notification.permission === 'default' ? `<button class="text-button" data-rounds-action="notifications">Show reminders as system notifications while this app is open</button>` : '';
     const lead = manages() && mode !== 'solo' ? `<a class="btn secondary small" href="#rounds/assign">Assign work</a>` : '';
     return shell('rounds', view, `${title('Today’s rounds', `${R.WORK_MODES[mode].label} team · ${R.formatDay(now)}`, lead)}${shift}${notifyAsk}
       ${rounds.now.length ? `<ol class="stops">${rounds.now.map(stopCard).join('')}</ol>` : `<div class="panel empty"><h2>Nothing needs you right now.</h2><p>Overdue work, check-ins and anything due in the next two hours appear here in order.</p></div>`}
-      ${rounds.later.length ? `<h2 class="section-label">Later today</h2><ul class="later">${rounds.later.map(s => `<li><a href="#rounds/stop/${s.patient.id}">${esc(s.patient.display_name)}</a> <span class="muted">${esc(s.reason)}</span></li>`).join('')}</ul>` : ''}
+      ${laterStops ? `<h2 class="section-label">Later today</h2><ul class="later">${laterStops}</ul>` : ''}
       <p class="small muted">Order: overdue tasks, overdue check-ins, open windows by priority, then work due within two hours. Drive times are straight-line estimates at 25 mph unless marked otherwise.</p>`);
   }
 
