@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
-import { accessDecision, validateApplication, authCallbackState, homeFor } from './rules.js';
+import { accessDecision, validateApplication, authCallbackState, authEmailRedirect, homeFor } from './rules.js';
 import { createRoundsApp } from '../rounds/app.js';
+import { CITY_CENTROIDS, haversineMiles } from '../rounds/rules.js';
 import { createPreviewClient } from './preview.js';
 import { isNetworkFailure } from '../rounds/store.js';
 
@@ -11,6 +12,49 @@ const escape=(value='')=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','
 const field=(name,label,type='text',value='',extra='')=>`<div class="field"><label for="account-${name}">${label}</label><input id="account-${name}" name="${name}" type="${type}" value="${escape(value)}" ${extra}></div>`;
 const submit=label=>`<button class="btn" type="submit">${label}</button>`;
 const note=text=>`<p class="small muted">${text}</p>`;
+const knownCities = Object.keys(CITY_CENTROIDS).sort();
+const otherCity = '__other__';
+const option = (value, label, selected = false) =>
+  `<option value="${escape(value)}"${selected ? ' selected' : ''}>${escape(label)}</option>`;
+const matchCity = value => {
+  const city = String(value ?? '').trim().replace(/,\s*(?:CA|California)$/i, '').trim().toLowerCase();
+  return knownCities.find(name => name.toLowerCase() === city);
+};
+const milesFormat = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
+
+function distanceComparison(applicationCity, profiles, failure) {
+  const heading = '<h3>Distance from patient city</h3>';
+  if (failure) return heading + note('Saved profile cities could not be loaded.');
+  const cities = [...new Set(profiles.map(profile => {
+    const city = profile.city.trim();
+    return matchCity(city) ?? city;
+  }).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  if (!cities.length) return heading + note('Cities saved in My Account will appear here.');
+  return `${heading}
+    <div class="field">
+      <label for="review-patient-city">Patient city</label>
+      <select id="review-patient-city" data-application-city="${escape(applicationCity)}" aria-describedby="review-city-method">
+        ${option('', 'Choose a saved city')}${cities.map(city => option(city, city)).join('')}
+      </select>
+      <output for="review-patient-city" id="review-city-distance"></output>
+      <span class="small muted" id="review-city-method">Estimates use the straight-line distance between city centers.</span>
+    </div>`;
+}
+
+function applicationQueueRows(applications) {
+  if (!applications.length) return '<p>No caregiver applications have been submitted yet.</p>';
+  const rows = applications.map(application => `
+    <tr>
+      <td>${escape(application.full_name)}<br><span class="small muted">${escape(application.email)}</span></td>
+      <td>${escape(application.city)}</td>
+      <td><span class="status ${application.status === 'approved' ? 'green' : 'amber'}">${escape(application.status)}</span></td>
+      <td><a class="btn secondary small" href="#admin/application/${escape(application.id)}">Review</a></td>
+    </tr>`).join('');
+  return `<div class="table-wrap"><table>
+    <thead><tr><th>Applicant</th><th>City</th><th>Status</th><th></th></tr></thead>
+    <tbody>${rows}</tbody>
+  </table></div>`;
+}
 
 export function createAccountApp({pageShell,onUpdate}) {
   const callback=authCallbackState(location.hash);
@@ -19,6 +63,7 @@ export function createAccountApp({pageShell,onUpdate}) {
   const client=previewClient||(url&&key?createClient(url,key):null);
   let session=null,access=null,onTeam=false,message='',error='',initializing=true;
   let credentialFlow=callback.credentialFlow&&!callback.expired;
+  let queueTimer, queueRefreshing = false;
   const rounds=client?createRoundsApp({client,getSession:()=>session,getAccess:()=>access,onUpdate,profileForm}):null;
   const target=()=>homeFor(access,onTeam);
   const navigate=route=>{location.hash=route;};
@@ -83,19 +128,68 @@ export function createAccountApp({pageShell,onUpdate}) {
   }
   function profileForm() {
     if(!access)return '';
-    return `<form class="stack" data-account-form="profile">${field('full_name','Full name','text',access.full_name,'required minlength="2" maxlength="120"')}${field('city','City','text',access.city,'maxlength="120"')}${submit('Save profile')}</form>`;
+    const savedCity = (access.city ?? '').trim();
+    const selectedCity = matchCity(savedCity) ?? (savedCity ? otherCity : '');
+    const isOther = selectedCity === otherCity;
+    return `<form class="stack" data-account-form="profile">
+      ${field('full_name','Full name','text',access.full_name,'required minlength="2" maxlength="120"')}
+      <div class="field">
+        <label for="account-city">City</label>
+        <select id="account-city" name="city">
+          ${option('', 'Select your city', !selectedCity)}
+          ${knownCities.map(city => option(city, city, city === selectedCity)).join('')}
+          ${option(otherCity, 'Other city', isOther)}
+        </select>
+      </div>
+      <div data-custom-city${isOther ? '' : ' hidden'}>
+        ${field('custom_city','Other city','text',isOther ? savedCity : '',`autocomplete="address-level2" maxlength="120" required${isOther ? '' : ' disabled'}`)}
+      </div>
+      ${submit('Save profile')}
+    </form>`;
   }
+  const fetchApplications = () => client.from('caregiver_applications')
+    .select('id,full_name,email,city,status,created_at')
+    .order('created_at', { ascending: false })
+    .limit(100);
+
+  async function refreshAdminQueue() {
+    if (location.hash !== '#admin' || access?.role !== 'admin' || !session || document.hidden || queueRefreshing) return;
+    const queue = document.querySelector('[data-application-queue]');
+    if (!queue) return;
+    const userId = session.user.id;
+    queueRefreshing = true;
+    try {
+      const { data, error } = await fetchApplications();
+      if (error || !queue.isConnected || location.hash !== '#admin' || session?.user.id !== userId || access?.role !== 'admin') return;
+      const content = document.createElement('template');
+      content.innerHTML = applicationQueueRows(data);
+      if (queue.innerHTML === content.innerHTML) return;
+
+      const focused = document.activeElement;
+      const reviewLink = queue.contains(focused) ? focused.getAttribute('href') : null;
+      queue.replaceChildren(content.content);
+      if (reviewLink) [...queue.querySelectorAll('a')].find(link => link.getAttribute('href') === reviewLink)?.focus({ preventScroll: true });
+    } finally {
+      queueRefreshing = false;
+    }
+  }
+
   async function adminPage(route) {
     const id=route.split('/')[2];
     if(id){
       if(!/^[0-9a-f-]{36}$/i.test(id))throw new Error('Invalid application.');
-      const {data:a,error:failure}=await client.from('caregiver_applications').select('*').eq('id',id).single();
-      if(failure)throw new Error('Application could not be loaded.');
-      return workspace('admin',`<a href="#admin">← All applications</a><div class="portal-title"><div><div class="eyebrow">Application review</div><h1>${escape(a.full_name)}</h1><p>${escape(a.email)} · ${escape(a.city)}</p></div><span class="status ${a.status==='approved'?'green':'amber'}">${escape(a.status)}</span></div><div class="dashboard-grid"><div class="panel"><h2>Professional information</h2><dl><dt>License</dt><dd>${escape(a.license_type)} · ${escape(a.license_number)}</dd><dt>Expires</dt><dd>${escape(a.license_expires)}</dd><dt>Experience</dt><dd>${a.experience_years} years</dd><dt>Rate and travel preference</dt><dd>$${a.hourly_rate}/hour · ${a.travel_radius} miles</dd></dl><p style="white-space:pre-wrap">${escape(a.bio)}</p>${note('Independently verify the license with its issuing board before approving. This form does not perform primary-source verification.')}</div><div class="panel"><h2>Record your decision</h2><form class="stack" data-account-form="review"><input type="hidden" name="application" value="${escape(a.id)}"><div class="field"><label for="account-decision">Decision</label><select id="account-decision" name="decision"><option value="approved">Approve</option><option value="rejected">Reject</option><option value="suspended">Suspend access</option></select></div><div class="field"><label for="account-review-note">Review note</label><textarea id="account-review-note" name="note" required minlength="3" maxlength="2000">${escape(a.review_note)}</textarea></div>${submit('Save decision')}</form>${a.status==='approved'?`<button class="btn secondary" style="margin-top:20px" data-account-action="invite" data-id="${escape(a.id)}">${a.user_id?'Resend access email':'Send invitation'}</button>`:''}${note('A decision is audited immediately. An email invitation is a separate action, and delivery failures do not undo approval.')}</div></div>`);
+      const [application, profiles] = await Promise.all([
+        client.from('caregiver_applications').select('*').eq('id',id).single(),
+        client.from('profiles').select('city').neq('city','').order('city'),
+      ]);
+      if(application.error)throw new Error('Application could not be loaded.');
+      const a = application.data;
+      return workspace('admin',`<a href="#admin">← All applications</a><div class="portal-title"><div><div class="eyebrow">Application review</div><h1>${escape(a.full_name)}</h1><p>${escape(a.email)} · ${escape(a.city)}</p></div><span class="status ${a.status==='approved'?'green':'amber'}">${escape(a.status)}</span></div><div class="dashboard-grid"><div class="panel"><h2>Professional information</h2><dl><dt>License</dt><dd>${escape(a.license_type)} · ${escape(a.license_number)}</dd><dt>Expires</dt><dd>${escape(a.license_expires)}</dd><dt>Experience</dt><dd>${a.experience_years} years</dd><dt>Rate and travel preference</dt><dd>$${a.hourly_rate}/hour · ${a.travel_radius} miles</dd></dl><p style="white-space:pre-wrap">${escape(a.bio)}</p>${note('Independently verify the license with its issuing board before approving. This form does not perform primary-source verification.')}<div class="stack">${distanceComparison(a.city, profiles.data, profiles.error)}</div></div><div class="panel"><h2>Record your decision</h2><form class="stack" data-account-form="review"><input type="hidden" name="application" value="${escape(a.id)}"><div class="field"><label for="account-decision">Decision</label><select id="account-decision" name="decision"><option value="approved">Approve</option><option value="rejected">Reject</option><option value="suspended">Suspend access</option></select></div><div class="field"><label for="account-review-note">Review note</label><textarea id="account-review-note" name="note" required minlength="3" maxlength="2000">${escape(a.review_note)}</textarea></div>${submit('Save decision')}</form>${a.status==='approved'?`<button class="btn secondary" style="margin-top:20px" data-account-action="invite" data-id="${escape(a.id)}">${a.user_id?'Resend access email':'Send invitation'}</button>`:''}${note('A decision is audited immediately. An email invitation is a separate action, and delivery failures do not undo approval.')}</div></div>`);
     }
-    const {data:items,error:failure}=await client.from('caregiver_applications').select('id,full_name,email,city,status,created_at').order('created_at',{ascending:false}).limit(100);
+    const {data:items,error:failure}=await fetchApplications();
     if(failure)throw new Error('The application queue could not be loaded.');
-    return workspace('admin',`<div class="portal-title"><div><div class="eyebrow">Administrator</div><h1>Review with confidence.</h1><p>Real applications, with explicit approval before caregiver access.</p></div></div><div class="panel table-panel"><h2>Caregiver applications</h2>${items.length?`<div class="table-wrap"><table><thead><tr><th>Applicant</th><th>City</th><th>Status</th><th></th></tr></thead><tbody>${items.map(a=>`<tr><td>${escape(a.full_name)}<br><span class="small muted">${escape(a.email)}</span></td><td>${escape(a.city)}</td><td><span class="status ${a.status==='approved'?'green':'amber'}">${escape(a.status)}</span></td><td><a class="btn secondary small" href="#admin/application/${escape(a.id)}">Review</a></td></tr>`).join('')}</tbody></table></div>`:'<p>No caregiver applications have been submitted yet.</p>'}</div>`);
+    return workspace('admin',`<div class="portal-title"><div><div class="eyebrow">Administrator</div><h1>Review with confidence.</h1><p>Real applications, with explicit approval before caregiver access.</p></div></div>
+      <div class="panel table-panel"><h2>Caregiver applications</h2><div data-application-queue>${applicationQueueRows(items)}</div></div>`);
   }
 
   async function render(route) {
@@ -127,6 +221,12 @@ export function createAccountApp({pageShell,onUpdate}) {
   }
   function afterRender(){
     rounds?.afterRender();
+    if (document.querySelector('[data-application-queue]')) {
+      queueTimer ??= window.setInterval(refreshAdminQueue, 2000);
+    } else if (queueTimer !== undefined) {
+      window.clearInterval(queueTimer);
+      queueTimer = undefined;
+    }
     const container=document.getElementById('application-verification');
     if(!container||container.dataset.mounted)return;
     const mount=()=>{if(!container.isConnected||container.dataset.mounted)return;if(!sitekey){container.textContent='Application verification is not configured.';return;}container.dataset.mounted='true';window.turnstile.render(container,{sitekey,action:'caregiver_application'});};
@@ -140,6 +240,30 @@ export function createAccountApp({pageShell,onUpdate}) {
     try{await action();}catch(failure){error=failure.message||'Something went wrong. Please try again.';}
     finally{if(button)button.disabled=false;onUpdate();}
   }
+  document.addEventListener('change', ({target}) => {
+    if (target.id === 'account-city' && target.form?.dataset.accountForm === 'profile') {
+      const custom = target.form.elements.custom_city;
+      const isOther = target.value === otherCity;
+      custom.closest('[data-custom-city]').hidden = !isOther;
+      custom.disabled = !isOther;
+    }
+    if (target.id === 'review-patient-city') {
+      const output = document.getElementById('review-city-distance');
+      if (!target.value) {
+        output.value = '';
+        return;
+      }
+      const patientCity = matchCity(target.value);
+      const applicationCity = matchCity(target.dataset.applicationCity);
+      output.value = patientCity && applicationCity
+        ? `Approximately ${milesFormat.format(haversineMiles(CITY_CENTROIDS[patientCity], CITY_CENTROIDS[applicationCity]))} mi`
+        : 'Distance unavailable for this city pair.';
+    }
+  });
+
+  document.addEventListener('visibilitychange', refreshAdminQueue);
+  window.addEventListener('online', refreshAdminQueue);
+
   document.addEventListener('submit',event=>{
     const form=event.target;if(!form.matches('[data-account-form]'))return;event.preventDefault();
     const data=Object.fromEntries(new FormData(form));
@@ -148,19 +272,23 @@ export function createAccountApp({pageShell,onUpdate}) {
       if(kind==='signin'){
         const {data:result,error:failure}=await client.auth.signInWithPassword({email:data.email.trim(),password:data.password});if(failure)throw failure;session=result.session;await refreshAccess();navigate(target());
       }else if(kind==='register'){
-        const {error:failure}=await client.auth.signUp({email:data.email.trim(),password:data.password,options:{emailRedirectTo:location.origin+'/',data:{full_name:data.full_name.trim()}}});if(failure)throw failure;message='Check your email to confirm your account. If the address already exists, sign in or reset its password.';
+        const {error:failure}=await client.auth.signUp({email:data.email.trim(),password:data.password,options:{emailRedirectTo:authEmailRedirect(location.origin),data:{full_name:data.full_name.trim()}}});if(failure)throw failure;message='Check your email to confirm your account. If the address already exists, sign in or reset its password.';
       }else if(kind==='recover'){
-        const {error:failure}=await client.auth.resetPasswordForEmail(data.email.trim(),{redirectTo:location.origin+'/#set-password'});if(failure)throw failure;message='If that address belongs to an account, a reset link is on its way.';
+        const {error:failure}=await client.auth.resetPasswordForEmail(data.email.trim(),{redirectTo:authEmailRedirect(location.origin)});if(failure)throw failure;message='If that address belongs to an account, a reset link is on its way.';
       }else if(kind==='password'){
         if(data.password!==data.confirmation)throw new Error('The passwords do not match.');
         const {error:failure}=await client.auth.updateUser({password:data.password});if(failure)throw failure;credentialFlow=false;message='Password saved.';await refreshAccess();navigate(target());
       }else if(kind==='profile'){
-        const {data:updated,error:failure}=await client.from('profiles').update({full_name:data.full_name.trim(),city:data.city.trim()}).eq('id',session.user.id).select('id');if(failure||!updated?.length)throw new Error('Profile could not be saved.');await refreshAccess();message='Profile saved.';
+        const city = data.city === otherCity ? (data.custom_city ?? '').trim() : data.city;
+        if (data.city === otherCity && !city) throw new Error('Enter your city.');
+        const {data:updated,error:failure}=await client.from('profiles').update({full_name:data.full_name.trim(),city}).eq('id',session.user.id).select('id');if(failure||!updated?.length)throw new Error('Profile could not be saved.');await refreshAccess();message='Profile saved.';
       }else if(kind==='application'){
         const application=validateApplication(data);const token=data['cf-turnstile-response'];if(!token)throw new Error('Please complete the verification first.');
         const response=await fetch(url+'/functions/v1/caregiver-application',{method:'POST',headers:{'Content-Type':'application/json',apikey:key},body:JSON.stringify({...application,turnstile_token:token})});const result=await response.json();if(!response.ok)throw new Error(result.error||'Application could not be submitted.');form.reset();navigate('pending');message=result.message;
       }else if(kind==='review'){
-        const {error:failure}=await client.rpc('review_application',{application:data.application,decision:data.decision,note:data.note});if(failure)throw failure;message='Decision saved. Approval is recorded; send an invitation when ready.';
+        const {error:failure}=await client.rpc('review_application',{application:data.application,decision:data.decision,note:data.note});
+        if(failure)throw failure;
+        message=data.decision==='approved'?'Approval saved. Send an invitation when ready.':'Decision saved.';
       }
     });
   });

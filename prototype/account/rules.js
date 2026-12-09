@@ -46,6 +46,11 @@ export function validChallenge(result, expectedHosts) {
   return result?.success === true && result.action === 'caregiver_application' && expectedHosts.includes(result.hostname);
 }
 
+// Supabase appends the session in the fragment, then the app chooses the next screen.
+export function authEmailRedirect(siteUrl) {
+  return new URL('/', siteUrl).href;
+}
+
 export function authCallbackState(hash) {
   const params=new URLSearchParams(hash.replace(/^#/,''));
   return {expired:params.has('error')||params.has('error_code'),credentialFlow:hash==='#set-password'||['recovery','invite'].includes(params.get('type'))};

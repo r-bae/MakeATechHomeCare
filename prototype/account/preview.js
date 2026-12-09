@@ -14,6 +14,7 @@ export function createPreviewClient(kind) {
   const memberOf = fixture.members.some(m => m.user_id === me);
   const visible = table => {
     const rows = fixture.tables[table] ?? [];
+    if (table === 'profiles') return access.role === 'admin' ? Object.values(fixture.profiles) : [access];
     if (table === 'emergency_alerts' && !memberOf) return rows.filter(a => a.raised_by === me);
     if (table === 'reminders') return rows.filter(r => r.user_id === me);
     if (['caregiver_applications', 'caregiver_workspaces'].includes(table)) return access.role === 'admin' ? rows : rows.filter(r => r.user_id === me);
@@ -26,6 +27,7 @@ export function createPreviewClient(kind) {
     const builder = {
       select: () => builder, update: () => builder,
       eq: (c, v) => { filters.push(r => r[c] === v); return builder; },
+      neq: (c, v) => { filters.push(r => r[c] !== v); return builder; },
       gte: (c, v) => { filters.push(r => r[c] >= v); return builder; },
       lt: (c, v) => { filters.push(r => r[c] < v); return builder; },
       order: (c, o = {}) => { order = [c, o.ascending !== false]; return builder; },

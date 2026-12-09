@@ -1,5 +1,8 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.118.0';
+import { authEmailRedirect } from '../../../prototype/account/rules.js';
 import { preflight, readJson, reply } from '../_shared/http.ts';
+
+const redirectTo=authEmailRedirect('https://makeatechhomecare.org');
 
 // Emails a pending care-team invitation (UC-30). The database decides whether
 // the caller may send it: only an administrator, the team's lead, or a Solo
@@ -21,7 +24,7 @@ Deno.serve(async (request: Request) => {
   if(checkError)return reply(request,503,{error:'The invitation could not be checked. Please retry.'});
   if(!allowed)return reply(request,403,{error:'Only this team’s lead or an administrator can send this invitation.'});
   const admin=createClient(url,Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,{auth:{persistSession:false}});
-  const {error:inviteError}=await admin.auth.admin.inviteUserByEmail(email,{redirectTo:'https://makeatechhomecare.org/#set-password'});
+  const {error:inviteError}=await admin.auth.admin.inviteUserByEmail(email,{redirectTo});
   if(inviteError){
     console.error('team_invitation_failed',{status:inviteError.status,code:inviteError.code});
     return reply(request,503,{error:'The invitation is saved, but the email could not be delivered. Check the email service and retry.'});

@@ -28,8 +28,22 @@ do $$ begin
 exception when insufficient_privilege then null; end $$;
 
 select set_config('request.jwt.claim.sub','44444444-4444-4444-8444-444444444444',true);
-select public.review_application('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','approved','Verified for this automated test.');
-select pg_temp.assert_true((select count(*)=1 from public.application_reviews), 'review is audited');
+-- S-03: whitespace cannot count as a reason, and failed reviews leave no audit row.
+do $$
+declare blank_note text;
+begin
+  foreach blank_note in array array['', '   ', repeat(chr(10), 3), E' \t\r\n ', repeat(chr(160), 3)] loop
+    begin
+      perform public.review_application('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','rejected',blank_note);
+      raise exception 'A blank review reason unexpectedly succeeded: %', to_json(blank_note);
+    exception when invalid_parameter_value then null;
+    end;
+  end loop;
+end $$;
+select pg_temp.assert_true((select status='pending' from public.caregiver_applications where id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'), 'invalid rejection leaves the application pending');
+select pg_temp.assert_true((select count(*)=0 from public.application_reviews), 'invalid rejection creates no audit row');
+select public.review_application('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','approved',E'\n\tVerified for this automated test. \r\n');
+select pg_temp.assert_true((select decision='approved' and note='Verified for this automated test.' and reviewer_id=auth.uid() and created_at is not null from public.application_reviews where application_id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'), 'review audit records the normalized note, reviewer, and date');
 select set_config('request.jwt.claim.sub','33333333-3333-4333-8333-333333333333',true);
 select pg_temp.assert_true((select role='caregiver' and approval='approved' from public.get_my_access()), 'approved caregiver can enter');
 select pg_temp.assert_true((select count(*)=1 from public.caregiver_workspaces), 'approved caregiver sees own workspace');

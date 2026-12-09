@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { accessDecision, validateApplication, authCallbackState, validChallenge, homeFor } from '../prototype/account/rules.js';
+import { accessDecision, validateApplication, authCallbackState, authEmailRedirect, validChallenge, homeFor } from '../prototype/account/rules.js';
 
 test('protected routes require an authenticated profile', () => {
   assert.equal(accessDecision('caregiver', null), 'signin');
@@ -37,6 +37,13 @@ test('expired invitation fragments expose recovery rather than silently going ho
   assert.equal(authCallbackState('#access_token=hidden&type=invite').credentialFlow,true);
   assert.equal(authCallbackState('#access_token=hidden&type=recovery').credentialFlow,true);
   assert.equal(authCallbackState('#home').credentialFlow,false);
+});
+test('email links leave the URL fragment available for the Supabase session', () => {
+  const redirect = authEmailRedirect('https://makeatechhomecare.org/#set-password');
+  assert.equal(redirect, 'https://makeatechhomecare.org/');
+  const callback = new URL(`${redirect}#access_token=fixture&refresh_token=fixture&type=invite`);
+  assert.equal(new URLSearchParams(callback.hash.slice(1)).get('access_token'), 'fixture');
+  assert.equal(authCallbackState(callback.hash).credentialFlow, true);
 });
 test('public applications require the expected challenge action and production hostname',()=>{
   assert.equal(validChallenge({success:true,action:'caregiver_application',hostname:'makeatechhomecare.org'},['makeatechhomecare.org']),true);

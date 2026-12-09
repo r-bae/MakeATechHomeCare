@@ -1,5 +1,8 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.118.0';
+import { authEmailRedirect } from '../../../prototype/account/rules.js';
 import { preflight, readJson, reply } from '../_shared/http.ts';
+
+const redirectTo=authEmailRedirect('https://makeatechhomecare.org');
 
 Deno.serve(async (request: Request) => {
   const early=preflight(request);if(early)return early;
@@ -23,12 +26,12 @@ Deno.serve(async (request: Request) => {
     const {data:linked,error:lookupError}=await admin.auth.admin.getUserById(application.user_id);
     if(lookupError||!linked.user)return reply(request,503,{error:'The linked account could not be checked. Please retry.'});
     if(linked.user.email_confirmed_at){
-      const {error:recoveryError}=await admin.auth.resetPasswordForEmail(application.email,{redirectTo:'https://makeatechhomecare.org/#set-password'});
+      const {error:recoveryError}=await admin.auth.resetPasswordForEmail(application.email,{redirectTo});
       if(recoveryError)return reply(request,503,{error:'The access email could not be delivered. Check the email service and retry.'});
       return reply(request,200,{message:'Access email sent. The caregiver can reset their password or sign in with their existing password.'});
     }
   }
-  const {error:inviteError}=await admin.auth.admin.inviteUserByEmail(application.email,{data:{full_name:application.full_name},redirectTo:'https://makeatechhomecare.org/#set-password'});
+  const {error:inviteError}=await admin.auth.admin.inviteUserByEmail(application.email,{data:{full_name:application.full_name},redirectTo});
   if(inviteError){console.error('invitation_failed',{status:inviteError.status,code:inviteError.code});return reply(request,503,{error:'Approval was saved, but the invitation could not be delivered. Check the email service and retry.'});}
   return reply(request,200,{message:'Invitation sent. The caregiver can use it to set a password.'});
 });
